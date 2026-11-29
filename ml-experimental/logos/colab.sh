@@ -2,7 +2,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 herculex=$here
-until [ -x "$herculex/run.sh" ] && [ -d "$herculex/level/level" ]; do
+until [ -x "$herculex/run.sh" ] && [ -d "$herculex/unroll/winding" ]; do
     if [ "$herculex" = / ]; then
         echo "$0: not inside a HerculeX checkout" >&2
         exit 1

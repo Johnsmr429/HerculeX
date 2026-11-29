@@ -28,7 +28,7 @@ printf '{"files":[],"other_scans":[%s]}\n' "$entries" >"$lines/index.json"
 cd "$fixture"
 
 sources() {
-    "$binary" level.level.umbilicus PHercT 1 |
+    "$binary" unroll.winding.umbilicus PHercT 1 |
         sed -n 's/^ *\[ *"\([^"]*\)",.*/\1/p; s/^ *"\([a-z0-9-]*\)",$/\1/p' |
         grep -v -E '^(person|model|person-mapped)$' | tr '\n' ' '
 }
@@ -47,31 +47,31 @@ rm records/umbilici/chosen.json
 
 sheet="$HERCULEX_OUTPUTS/unwrapping/level/PHercT/1/sheet"
 axis() { tr -d ' \n' <"$sheet/axis.json"; }
-"$binary" level.level.umbilicus check PHercT 1
-"$binary" level.level.umbilicus PHercT 1 drobkov >/dev/null
+"$binary" unroll.winding.umbilicus check PHercT 1
+"$binary" unroll.winding.umbilicus PHercT 1 drobkov >/dev/null
 test "$(axis)" = '[[100.0,3.0,5.0],[900.0,3.0,5.0]]'
 grep -q '"source": *"drobkov"' "$sheet/axis-source.json"
-"$binary" level.level.umbilicus PHercT 1 bucket >/dev/null
+"$binary" unroll.winding.umbilicus PHercT 1 bucket >/dev/null
 test "$(axis)" = '[[100.0,4.0,5.0],[900.0,4.0,5.0]]'
 grep -q '"source": *"bucket"' "$sheet/axis-source.json"
 tr -d '\\ \n' <"$sheet/axis-source.json" |
     grep -Fq '"from":"vesuvius-center-lines/lines/PHercT/PHercT_1_bucket_umbilicus.json"'
 
 result=0
-"$binary" level.level.umbilicus PHercT 1 nobody >/dev/null 2>nobody.log || result=$?
+"$binary" unroll.winding.umbilicus PHercT 1 nobody >/dev/null 2>nobody.log || result=$?
 test "$result" -eq 1
 grep -Fq 'PHercT 1: no umbilicus from nobody on hand' nobody.log
 test "$(axis)" = '[[100.0,4.0,5.0],[900.0,4.0,5.0]]'
 
 result=0
-"$binary" level.level.umbilicus check PHercT 2 || result=$?
+"$binary" unroll.winding.umbilicus check PHercT 2 || result=$?
 test "$result" -eq 1
 
 virtual="$HERCULEX_OUTPUTS/unwrapping/level/PHercV/virtual-L2/sheet"
 mkdir -p "$virtual"
 printf '[[0.0,7.0,8.0],[50.0,7.0,8.0]]\n' >"$virtual/axis.json"
-"$binary" level.level.umbilicus check PHercV virtual-L2
-"$binary" level.level.umbilicus PHercV virtual-L2 >shown.json
+"$binary" unroll.winding.umbilicus check PHercV virtual-L2
+"$binary" unroll.winding.umbilicus PHercV virtual-L2 >shown.json
 tr -d ' \n' <shown.json | grep -Fq '"kept":"kept","on_hand":[]'
 test "$(tr -d ' \n' <"$virtual/axis.json")" = '[[0.0,7.0,8.0],[50.0,7.0,8.0]]'
 echo "umbilicus e2e passed"

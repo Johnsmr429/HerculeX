@@ -1604,8 +1604,8 @@ static int build_control_nodes(const char *library, json_object *catalog, json_o
         char low[24], high[24];
         snprintf(low, sizeof(low), "%d", start);
         snprintf(high, sizeof(high), "%d", stop);
-        char *detect[] = {"./run.sh", "level.detection.detect_nodes", "store", work, (char *)target,
-            low, high, NULL};
+        char *detect[] = {"./run.sh", "unroll.detection.detect_nodes", "store", work,
+            (char *)target, low, high, NULL};
         ok = start < stop && control_process(detect);
     }
     if (ok) {

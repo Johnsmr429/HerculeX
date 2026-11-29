@@ -6,7 +6,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-HX = next(p for p in Path(__file__).resolve().parents if (p / "run.sh").exists() and (p / "level" / "level").is_dir())
+HX = next(p for p in Path(__file__).resolve().parents if (p / "run.sh").exists() and (p / "unroll" / "winding").is_dir())
 BUCKET = "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/"
 
 
@@ -59,7 +59,7 @@ def main():
     if not axis_path.exists():
         sys.exit(
             f"{args.scroll} {args.scan} has no umbilicus in {axis_path}: "
-            f"run ./run.sh level.level.umbilicus {args.scroll} {args.scan}"
+            f"run ./run.sh unroll.winding.umbilicus {args.scroll} {args.scan}"
         )
     url = args.m7 or m7_url(volume)
     if not url:

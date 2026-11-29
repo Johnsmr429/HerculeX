@@ -3,7 +3,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 unroll=$(cd "$here/.." && pwd)
 hx=$unroll
-until [ -x "$hx/run.sh" ] && [ -d "$hx/level/level" ]; do
+until [ -x "$hx/run.sh" ] && [ -d "$hx/unroll/winding" ]; do
     if [ "$hx" = / ]; then
         echo "$0: not inside a HerculeX checkout" >&2
         exit 1
@@ -33,10 +33,7 @@ pack() {
     t=$(mktemp -d)
     rel=${unroll#"$hx"/}
     mkdir -p "$t/code" "$t/hx"
-    (cd "$hx" && COPYFILE_DISABLE=1 tar --no-xattrs -cf - "$rel/build.sh" "$rel/trace.c" "$rel/trace_cuda.cu" \
-        "$rel/trace_cuda.h" "$rel/stitch.c" "$rel/stitch_cuda.cu" "$rel/stitch_cuda.h" \
-        level/level/level_solver.c level/level/sheet_flattening.c level/level/scroll_axis.c \
-        level/level/threads_cuda) | tar -xf - -C "$t/hx"
+    (cd "$hx" && COPYFILE_DISABLE=1 tar --no-xattrs -cf - run.sh base.h runner/compiler_cuda/targets.sh "$rel/build.sh" "$rel"/*.c "$rel/trace_cuda" "$rel/stitch_cuda" "$rel"/*.h "$rel/atlas_cuda/blend.cu" unroll/winding/level_device.h unroll/winding/level_solver.c unroll/winding/sheet_flattening.c unroll/winding/scroll_axis.c unroll/winding/threads_cuda) | tar -xf - -C "$t/hx"
     cp "$unroll/fetch.py" "$work/units_plan.json" "$work/papyrus_mask_L4.npz" "$work/scan.json" "$work/axis.json" \
         "$t/code/"
     if [ -f "$work/trace_args.txt" ]; then

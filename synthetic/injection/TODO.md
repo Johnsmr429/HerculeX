@@ -79,7 +79,7 @@ smoothed over 1 voxel first drops below 70 past the peak; a side faces a void wh
    - break: a strip of a real sheet replaced by air with its fringe, the ends displaced;
    - fraying;
    - delamination.
-8. **Recovery**: run the pipeline's node detector (`level.detection.detect_nodes store`) on injected blocks. A point counts as recovered when a node lies within 1.5 voxels with its normal within
+8. **Recovery**: run the pipeline's node detector (`unroll.detection.detect_nodes store`) on injected blocks. A point counts as recovered when a node lies within 1.5 voxels with its normal within
    20°. Report recovery against the knobs: contrast, size, room and gap.
 
 ## Commands

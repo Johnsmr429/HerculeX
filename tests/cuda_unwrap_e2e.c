@@ -1,6 +1,6 @@
 #undef HX_UNITY
 #define main unused_pipeline_main
-#include "../level/pipeline.c"
+#include "../unroll/level_pipeline.c"
 #undef main
 
 static void check(int ok, const char *message) {
@@ -63,14 +63,14 @@ int main(void) {
     const char shim[] =
         "#!/bin/sh\n"
         "case $1 in\n"
-        "  level.pipeline)\n"
+        "  unroll.level_pipeline)\n"
         "    printf '%s-%s %s\\n' \"$4\" \"$3\" \"${CUDA_VISIBLE_DEVICES:-none}\" >> stages\n"
         "    case $3:$4 in\n"
         "      ink:A) n=0; until grep -q B-ink stages; do\n"
         "        n=$((n+1)); test \"$n\" -lt 100 || exit 8; sleep 0.02; done;;\n"
         "      ink:B) exit 1;;\n"
         "    esac;;\n"
-        "  level.level.run_levels)\n"
+        "  unroll.winding.run_levels)\n"
         "    printf '%s-%s-%s\\n' \"$3\" \"$2\" \"$4\" >> stages\n"
         "    if [ \"$2\" = unit ]; then\n"
         "      printf '%s %s %s %s\\n' \"$3\" \"$4\" \"$HERCULEX_LEVEL_DRAW_CPUS\" "

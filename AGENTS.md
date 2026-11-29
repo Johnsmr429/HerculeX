@@ -1,6 +1,6 @@
 # HerculeX for agents
 
-HerculeX unwraps Herculaneum scrolls from X-ray CT (`trace 1.5` default, `level 1.1` fallback) and reads their ink. Read a module's `README.md` before changing it.
+HerculeX unwraps Herculaneum scrolls from X-ray CT with Trace 1.6 (`--mode level|m7|atlas`, default `m7`) and reads their ink. Read a module's `README.md` before changing it.
 
 ## Rules
 
@@ -16,12 +16,11 @@ HerculeX unwraps Herculaneum scrolls from X-ray CT (`trace 1.5` default, `level 
 
 ## Modules
 
-Flow: `scans` → `unroll` (default trace 1.5) or `level` (level 1.1) → `sampling` + `ink` → `viewer` ⇄ `spots`.
+Flow: `scans` → `unroll` (`level`, `m7`, `atlas`) → `sampling` + `ink` → `viewer` ⇄ `spots`.
 
 | Module | Role | Guide |
 | --- | --- | --- |
-| `unroll/` | Default trace 1.5 pipeline: slab tracing, stitching, strip layout, preview. | [unroll/README.md](unroll/README.md) |
-| `level/` | Level 1.1 pipeline: sheet detection, integer winding solve, piece layout. | [level/README.md](level/README.md) |
+| `unroll/` | CT detection, surface prediction, winding fit, stitching, strip layout and preview. | [Trace](unroll/README.md) · [Level fit](unroll/LEVEL.md) |
 | `scans/` | Open-data scan catalog, byte-range CT transfer, and chunk store. | [scans/README.md](scans/README.md) |
 | `sampling/` | Normal-aligned depth stacks and fiber-based written-face selection. | [sampling/README.md](sampling/README.md) |
 | `ink/` | Ink inference (`ink.h`), native Apple/CUDA readers, Studio worker & `studio_cuda/`, CT prefetch. | [ink/README.md](ink/README.md) |
@@ -37,19 +36,19 @@ Flow: `scans` → `unroll` (default trace 1.5) or `level` (level 1.1) → `sampl
 
 ## Core workflows
 
-**Unwrap and publish (trace 1.5 default):**
+**Unwrap and publish**
 ```sh
 ./run.sh setup
 ./run.sh catalog SCROLL
 ./run.sh curl SCROLL SCAN SIGN        # hand-verified spiral chirality: 1 or -1
-./run.sh unwrap SCROLL:SCAN            # add --queue (apple board), --from STAGE, or --rotate180
+./run.sh unwrap --mode m7 SCROLL:SCAN            # add --queue (apple board), --from STAGE, or --rotate180
 ./run.sh serve                         # verify at http://localhost:8765/sheets/index.html
 ```
 
-- Single trace stage: `./run.sh unroll SCROLL SCAN STAGE` (`plan|trace|stitch|layout|root|read|page`).
-- Level 1.1 pipeline: `./run.sh level SCROLL:SCAN`, `./run.sh status SCROLL`, `./run.sh level.pipeline run STAGE SCROLL [--scan ID]`.
-- Umbilicus override: `./run.sh level.level.umbilicus SCROLL SCAN [SOURCE]` (stored in `sheet/axis.json`).
-- Ink models: `./run.sh models`, `./run.sh models add NAME "TITLE" FILE [reader|studio]`; select via `UNROLL_INK=NAME` (trace) or `HERCULEX_INK_MODEL=NAME` (level). Non-default reads write `faces/level-0-MODEL`.
+- One stage runs with `./run.sh unroll --mode MODE SCROLL SCAN STAGE`. Slab stages are `plan|trace|stitch|layout|root|read|page`. `preview-page` publishes a rooted strip from the CT atlas.
+- `./run.sh unwrap --mode level --queue SCROLL:SCAN` schedules the level fit. Inspect it with `./run.sh status SCROLL`.
+- Umbilicus override: `./run.sh unroll.winding.umbilicus SCROLL SCAN [SOURCE]` (stored in `sheet/axis.json`).
+- Ink models: `./run.sh models`, `./run.sh models add NAME "TITLE" FILE [reader|studio]`; select via `UNROLL_INK=NAME` in Trace or `HERCULEX_INK_MODEL=NAME` for direct reader calls. Non-default reads write `faces/level-0-MODEL`.
 - Operations: `./run.sh publish SCROLL SCAN`, `./run.sh viewer.overview PAGE OUT.jpg`, `./run.sh board status|log|retry`, `./run.sh runner.disk`, `./run.sh calibrate.bench.score CONTROL PATH`.
 
 **Act on viewer marks (`data/library/marks/.../marks.jsonl`):**

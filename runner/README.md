@@ -20,7 +20,7 @@ The `runner` package drives pipeline execution on either lane: a resource-aware 
 | `disk.c`, `memory_trace.c`, `speed.c` | Disk reclamation audit, peak RSS profiler, and fixed-workload benchmarks. |
 | `check.c`, `lint.c`, `modules.c`, `native_ports.c` | Test runner, formatter/linter driver, `./run.sh list` registry, and port launcher. |
 
-*(Level 1.1 stage orchestration lives in `level/pipeline.c` and `level/unwrap.inc`.)*
+*(Level 1.1 stage orchestration lives in `unroll/level_pipeline.c` and `unroll/schedule_{apple,cuda}/`.)*
 
 ## Commands and checks
 
@@ -41,7 +41,7 @@ Run `./run.sh level SCROLL[:SCAN]` from the repository root.
 - **CUDA lane:** Runs all named scrolls in the foreground, writing logs to `runtime/logs/unwrap/`. One scroll runs sheet detection per GPU; a CPU fit pool processes detected units largest-first (1 fit per 3 cores and 8 GB RAM, up to 12 OpenMP threads); one ink read runs per GPU by default (`--reads-per-gpu N` overrides); two CPU publishers compose pages. Failed stages retry once.
 - **WSL 2:** Keep the repository inside the Linux filesystem, not `/mnt/c`.
 
-| Stage (`./run.sh level.pipeline run STAGE SCROLL [--scan ID]`) | Action | Resources |
+| Stage (`./run.sh unroll.level_pipeline run STAGE SCROLL [--scan ID]`) | Action | Resources |
 | --- | --- | --- |
 | `sheets` | Detect sheet nodes and fetch CT bricks. | GPU, link |
 | `pieces` | Solve winding levels, emit pieces, join seams, and fit the frame. | CPU |
@@ -51,7 +51,7 @@ Run `./run.sh level SCROLL[:SCAN]` from the repository root.
 | `sheet` | Run `ink`, compose tiles, publish viewer page, and add start-page card. | GPU, ANE, link |
 | `all` | Run `sheets`, `pieces`, `fetch`, and `sheet` directly without the board. | All |
 
-Every stage resumes from completed units. Add `--band` to `sheets`, `pieces`, or `all` to process only a central band. Check progress with `./run.sh status SCROLL`, rebuild the unit index with `./run.sh level.pipeline index`, or republish an existing read with `./run.sh publish SCROLL SCAN`.
+Every stage resumes from completed units. Add `--band` to `sheets`, `pieces`, or `all` to process only a central band. Check progress with `./run.sh status SCROLL`, rebuild the unit index with `./run.sh unroll.level_pipeline index`, or republish an existing read with `./run.sh publish SCROLL SCAN`.
 
 ## Settings
 

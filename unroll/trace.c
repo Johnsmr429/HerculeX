@@ -1,7 +1,10 @@
 #define _GNU_SOURCE
 #include "parallel_blocks.h"
-#ifdef TRACE_CUDA
-#include "trace_cuda.h"
+#include "trace_backend.h"
+#include "trace_mutex.h"
+#include "ray_math.h"
+#ifdef HX_TRACE_DEVICE
+#include "crest_backend.h"
 #endif
 
 #include <dirent.h>
@@ -36,17 +39,7 @@ void hx_centre_at(const HxAxisKnot *knots, int64_t count, double z, double *x, d
 int64_t hx_level_minimize(int64_t count, int64_t terms, const int32_t *p, const int32_t *q,
     const int32_t *k, const int32_t *up, const int32_t *down, int32_t *x, int32_t first_step,
     int64_t *log);
-#ifdef HERCULEX_CUDA_FLOW
-typedef struct {
-    void *(*open)(int32_t, int32_t, const int32_t *, const void *);
-    int64_t (*run)(void *, int32_t *, int64_t *);
-    void (*close)(void *);
-} HxDeviceFlow;
-void hx_level_device(HxDeviceFlow *api);
-void *hx_flow_open(int32_t, int32_t, const int32_t *, const void *);
-int64_t hx_flow_run(void *, int32_t *, int64_t *);
-void hx_flow_close(void *);
-#endif
+#include "winding/level_device.h"
 void hx_level_flatten(const SheetNode *nodes, const int32_t *order, const int64_t *piece_first,
     int32_t pieces, const int32_t *ea, const int32_t *eb, const int64_t *edge_first, int32_t *local,
     int8_t *sign, float *u, float *v, int32_t steps, double tolerance, double held,
@@ -919,19 +912,6 @@ static int bin_depth_cmp(const void *a, const void *b) {
     return (x->depth > y->depth) - (x->depth < y->depth);
 }
 
-typedef struct {
-    float x, y, z;
-    float nx, ny, nz;
-    float score, cos_w, sin_w, spacing, theta;
-    int32_t cell, count, patch, winding;
-} Surfel;
-
-typedef struct {
-    int32_t a, b;
-    float w;
-    int8_t cut, kind;
-} SEdge;
-
 static int sedge_cmp(const void *a, const void *b) {
     const SEdge *x = a, *y = b;
     if (x->a != y->a)
@@ -955,10 +935,6 @@ static int pterm_cmp(const void *a, const void *b) {
     return (x->kind > y->kind) - (x->kind < y->kind);
 }
 
-typedef struct {
-    int32_t a, b;
-} PairI32;
-
 static int pair_i32_cmp(const void *a, const void *b) {
     const PairI32 *x = a, *y = b;
     if (x->a != y->a)
@@ -977,11 +953,6 @@ static int merge_cand_cmp(const void *a, const void *b) {
         return x->kind < y->kind ? -1 : 1;
     return (x->w < y->w) - (x->w > y->w);
 }
-
-typedef struct {
-    int32_t ca, cb, u, v;
-    float dist, align;
-} StitchLink;
 
 static int stitch_link_cmp(const void *a, const void *b) {
     const StitchLink *x = a, *y = b;
@@ -1011,12 +982,6 @@ static int32_t seam_turns(double from, double to) {
     return -(int32_t)lrint((to - from) / (2.0 * M_PI));
 }
 
-typedef struct {
-    int32_t lower, upper;
-    float dist, dw_phase;
-    int32_t count;
-} RayObs;
-
 static int ray_obs_cmp(const void *a, const void *b) {
     const RayObs *x = a, *y = b;
     if (x->lower != y->lower)
@@ -1041,11 +1006,7 @@ static double rng_exp(uint64_t *s) {
     return -log(u);
 }
 
-static int32_t uf_find(int32_t *uf, int32_t x) {
-    while (uf[x] != x)
-        x = uf[x] = uf[uf[x]];
-    return x;
-}
+static int32_t uf_find(int32_t *uf, int32_t x) { return hx_patch_find(uf, x); }
 
 static void arap_refine(int n, const Surfel *surfels, const int32_t *members,
     const int64_t *adj_off, const int32_t *adj_to, float *u_arr, float *v_arr, int rounds) {
@@ -2513,23 +2474,8 @@ static void direct_edge_worker(void *ctx, size_t cz_sz) {
 }
 
 typedef struct {
-    const Surfel *surfels;
-    const SEdge *edges;
-    const int64_t *adj_off;
-    const int32_t *adj_eid;
-    const int32_t *adj_to;
-    const int32_t *cell_first;
-    const int32_t *patch_root;
-    const int32_t *patch_wc;
-    const int32_t *root_sz;
-    const uint8_t *bu8;
-    const int8_t *pi8;
-    size_t vox;
-    int64_t nsurf, X, Y, Z, GX, GY, GZ;
-    int64_t box[6];
-    int stride, curl, cur_min_root;
-    double cur_reach;
-    float cur_min_ca, cur_max_dn_arc, cur_max_dn_uv;
+    const HxRayGrid *grid;
+    const HxStitchSweep *sweep;
     StitchLink **slinks_ptr;
     int64_t *slcnt_ptr, *slcap_ptr;
     pthread_mutex_t mu;
@@ -2539,195 +2485,20 @@ static void stitch_ray_worker(void *ctx, size_t blk) {
     StitchRayJob *j = ctx;
     int64_t u0 = (int64_t)blk * 32768;
     int64_t u1 = u0 + 32768;
-    if (u1 > j->nsurf)
-        u1 = j->nsurf;
-    static const double cos12[12] = {
-        1.0, 0.8660254, 0.5, 0.0, -0.5, -0.8660254, -1.0, -0.8660254, -0.5, 0.0, 0.5, 0.8660254};
-    static const double sin12[12] = {
-        0.0, 0.5, 0.8660254, 1.0, 0.8660254, 0.5, 0.0, -0.5, -0.8660254, -1.0, -0.8660254, -0.5};
+    if (u1 > j->grid->nsurf)
+        u1 = j->grid->nsurf;
     int64_t lcap = 4096, lcnt = 0;
     StitchLink *loc = malloc((size_t)lcap * sizeof(*loc));
     if (!loc)
-        return;
-    const Surfel *surfels = j->surfels;
-    const SEdge *edges = j->edges;
-    const int64_t *adj_off = j->adj_off;
-    const int32_t *adj_eid = j->adj_eid;
-    const int32_t *adj_to = j->adj_to;
-    const int32_t *cell_first = j->cell_first;
-    const int32_t *patch_root = j->patch_root;
-    const int32_t *patch_wc = j->patch_wc;
-    const int32_t *root_sz = j->root_sz;
-    const uint8_t *bu8 = j->bu8;
-    const int8_t *pi8 = j->pi8;
-    size_t vox = j->vox;
-    int64_t X = j->X, Y = j->Y, Z = j->Z, GX = j->GX, GY = j->GY, GZ = j->GZ;
-    int stride = j->stride, curl = j->curl, cur_min_root = j->cur_min_root;
-    double cur_reach = j->cur_reach;
-    float cur_min_ca = j->cur_min_ca, cur_max_dn_arc = j->cur_max_dn_arc,
-          cur_max_dn_uv = j->cur_max_dn_uv;
+        abort();
     for (int64_t u = u0; u < u1; u++) {
-        const Surfel *su = &surfels[u];
-        int32_t ra = patch_root[su->patch];
-        if (root_sz[ra] < cur_min_root)
-            continue;
-        int same_deg = 0;
-        for (int64_t e = adj_off[u]; e < adj_off[u + 1]; e++) {
-            if (edges[adj_eid[e]].cut)
-                continue;
-            if (patch_root[surfels[adj_to[e]].patch] == ra)
-                same_deg++;
+        if (lcnt + 12 > lcap) {
+            lcap *= 2;
+            loc = realloc(loc, (size_t)lcap * sizeof(*loc));
+            if (!loc)
+                abort();
         }
-        if (same_deg >= 6)
-            continue;
-        double e1x = -su->ny, e1y = su->nx, e1z = 0.0;
-        double l1 = hypot(e1x, e1y);
-        if (l1 < 1e-3) {
-            e1x = 1.0;
-            e1y = 0.0;
-        } else {
-            e1x /= l1;
-            e1y /= l1;
-        }
-        double dn1 = e1x * su->nx + e1y * su->ny;
-        e1x -= dn1 * su->nx;
-        e1y -= dn1 * su->ny;
-        e1z -= dn1 * su->nz;
-        l1 = sqrt(e1x * e1x + e1y * e1y + e1z * e1z) + 1e-9;
-        e1x /= l1;
-        e1y /= l1;
-        e1z /= l1;
-        double e2x = su->ny * e1z - su->nz * e1y;
-        double e2y = su->nz * e1x - su->nx * e1z;
-        double e2z = su->nx * e1y - su->ny * e1x;
-        int32_t wca = patch_wc[su->patch];
-        for (int d = 0; d < 12; d++) {
-            double tx = cos12[d] * e1x + sin12[d] * e2x;
-            double ty = cos12[d] * e1y + sin12[d] * e2y;
-            double tz = cos12[d] * e1z + sin12[d] * e2z;
-            int32_t best_v = -1;
-            float best_d = 1e9f, best_al = 0.0f;
-            for (double dist = (double)stride; dist <= cur_reach && best_v < 0;
-                dist += 0.75 * stride) {
-                double qx = (su->x - j->box[4]) + dist * tx;
-                double qy = (su->y - j->box[2]) + dist * ty;
-                double qz = (su->z - j->box[0]) + dist * tz;
-                if (qx < 1 || qx >= X - 1 || qy < 1 || qy >= Y - 1 || qz < 1 || qz >= Z - 1)
-                    break;
-                for (int ns = -1; ns <= 1; ns++) {
-                    double sx = qx + ns * 0.55 * stride * su->nx;
-                    double sy = qy + ns * 0.55 * stride * su->ny;
-                    double sz = qz + ns * 0.55 * stride * su->nz;
-                    int cz = clampi((int)(sz / stride), 0, (int)GZ - 1);
-                    int cy = clampi((int)(sy / stride), 0, (int)GY - 1);
-                    int cx = clampi((int)(sx / stride), 0, (int)GX - 1);
-                    int32_t cell = (int32_t)(((int64_t)cz * GY + cy) * GX + cx);
-                    for (int32_t v = cell_first[cell]; v < cell_first[cell + 1]; v++) {
-                        const Surfel *sv = &surfels[v];
-                        int32_t rb = patch_root[sv->patch];
-                        if (rb == ra || root_sz[rb] < cur_min_root)
-                            continue;
-                        if (patch_wc[sv->patch] != wca)
-                            continue;
-                        int32_t st = curl * seam_turns(su->theta, sv->theta);
-                        if (sv->winding - su->winding != st)
-                            continue;
-                        float ca = su->nx * sv->nx + su->ny * sv->ny + su->nz * sv->nz;
-                        if (ca < cur_min_ca)
-                            continue;
-                        float vx = sv->x - su->x, vy = sv->y - su->y, vz = sv->z - su->z;
-                        float d3 = sqrtf(vx * vx + vy * vy + vz * vz);
-                        if (d3 < 0.7f * stride || d3 > (float)cur_reach || d3 >= best_d)
-                            continue;
-                        float nax = su->nx + sv->nx, nay = su->ny + sv->ny, naz = su->nz + sv->nz;
-                        float nl = sqrtf(nax * nax + nay * nay + naz * naz) + 1e-6f;
-                        nax /= nl;
-                        nay /= nl;
-                        naz /= nl;
-                        float dn_arc = fabsf(vx * nax + vy * nay + vz * naz);
-                        float dn_u = fabsf(vx * su->nx + vy * su->ny + vz * su->nz);
-                        float dn_v = fabsf(vx * sv->nx + vy * sv->ny + vz * sv->nz);
-                        if (dn_arc > cur_max_dn_arc || dn_u > cur_max_dn_uv ||
-                            dn_v > cur_max_dn_uv || dn_arc > 0.08f * d3 + 0.8f)
-                            continue;
-                        int blocked = 0;
-                        double phase_acc = 0.0;
-                        double prev_phi = pi8 ? atan2(su->sin_w, su->cos_w) : 0.0;
-                        int nsteps = (int)(d3 / 3.0f);
-                        for (int stp = 1; stp < nsteps && !blocked; stp++) {
-                            double f = (double)stp / (double)nsteps;
-                            double mx = (su->x - j->box[4]) + f * vx;
-                            double my = (su->y - j->box[2]) + f * vy;
-                            double mz = (su->z - j->box[0]) + f * vz;
-                            if (mx < 1 || mx >= X - 1 || my < 1 || my >= Y - 1 || mz < 1 ||
-                                mz >= Z - 1) {
-                                blocked = 1;
-                                break;
-                            }
-                            size_t vi = ((size_t)(int)mz * Y + (int)my) * X + (int)mx;
-                            if (bu8 && bu8[vi] > 150) {
-                                blocked = 1;
-                                break;
-                            }
-                            if (pi8) {
-                                double cur_phi = atan2((double)pi8[vox + vi], (double)pi8[vi]);
-                                double dphi = cur_phi - prev_phi;
-                                if (dphi > M_PI)
-                                    dphi -= 2.0 * M_PI;
-                                else if (dphi < -M_PI)
-                                    dphi += 2.0 * M_PI;
-                                phase_acc += dphi;
-                                prev_phi = cur_phi;
-                            }
-                            int mcz = clampi((int)(mz / stride), 0, (int)GZ - 1);
-                            int mcy = clampi((int)(my / stride), 0, (int)GY - 1);
-                            int mcx = clampi((int)(mx / stride), 0, (int)GX - 1);
-                            int32_t mcell = (int32_t)(((int64_t)mcz * GY + mcy) * GX + mcx);
-                            for (int32_t w = cell_first[mcell]; w < cell_first[mcell + 1]; w++) {
-                                int32_t rc = patch_root[surfels[w].patch];
-                                if (rc == ra || rc == rb)
-                                    continue;
-                                const Surfel *sw = &surfels[w];
-                                double dxw = (sw->x - j->box[4]) - mx;
-                                double dyw = (sw->y - j->box[2]) - my;
-                                double dzw = (sw->z - j->box[0]) - mz;
-                                double dnw = fabs(dxw * sw->nx + dyw * sw->ny + dzw * sw->nz);
-                                double d2w = dxw * dxw + dyw * dyw + dzw * dzw;
-                                double dtw2 = d2w - dnw * dnw;
-                                if (dnw < 2.5 && dtw2 < (0.85 * stride) * (0.85 * stride)) {
-                                    blocked = 1;
-                                    break;
-                                }
-                            }
-                        }
-                        if (blocked)
-                            continue;
-                        if (pi8 && fabs(phase_acc / (2.0 * M_PI)) > 0.28)
-                            continue;
-                        best_v = v;
-                        best_d = d3;
-                        best_al = ca * (1.0f - dn_arc / 3.5f);
-                    }
-                }
-            }
-            if (best_v >= 0) {
-                int32_t ca0 = ra, cb0 = patch_root[surfels[best_v].patch];
-                int32_t uu = (int32_t)u, vv = best_v;
-                if (ca0 > cb0) {
-                    int32_t sw = ca0;
-                    ca0 = cb0;
-                    cb0 = sw;
-                    sw = uu;
-                    uu = vv;
-                    vv = sw;
-                }
-                if (lcnt == lcap) {
-                    lcap *= 2;
-                    loc = realloc(loc, (size_t)lcap * sizeof(*loc));
-                }
-                loc[lcnt++] = (StitchLink){ca0, cb0, uu, vv, best_d, best_al};
-            }
-        }
+        lcnt += hx_stitch_at(j->grid, j->sweep, (int)u, loc + lcnt);
     }
     if (lcnt > 0) {
         pthread_mutex_lock(&j->mu);
@@ -2855,13 +2626,16 @@ typedef struct {
     int64_t nsolve, mterms;
     const int32_t *tp, *tq, *tk;
     int32_t *up, *down, *windings;
+    int failed;
 } DrawJob;
 
 static void draw_worker(void *ctx, size_t d) {
     DrawJob *j = ctx;
     int64_t dlog[3] = {0};
-    hx_level_minimize(j->nsolve, j->mterms, j->tp, j->tq, j->tk, j->up + d * j->mterms,
-        j->down + d * j->mterms, j->windings + d * j->nsolve, 8, dlog);
+    int64_t result = hx_level_minimize(j->nsolve, j->mterms, j->tp, j->tq, j->tk,
+        j->up + d * j->mterms, j->down + d * j->mterms, j->windings + d * j->nsolve, 8, dlog);
+    if (result < 0)
+        __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
 }
 
 static struct {
@@ -2880,25 +2654,7 @@ static void stage_done(const char *name) {
     stage_from = now;
 }
 
-#ifdef HERCULEX_CUDA_FLOW
-static int64_t flow_opened, flow_refused, flow_runs, flow_failed, flow_micros;
-
-static void *counted_flow_open(int32_t n, int32_t m, const int32_t *first, const void *arcs) {
-    void *flow = hx_flow_open(n, m, first, arcs);
-    __atomic_add_fetch(flow ? &flow_opened : &flow_refused, 1, __ATOMIC_RELAXED);
-    return flow;
-}
-
-static int64_t counted_flow_run(void *flow, int32_t *cap, int64_t *terminal) {
-    double from = clock_sec();
-    int64_t sent = hx_flow_run(flow, cap, terminal);
-    __atomic_add_fetch(&flow_micros, (int64_t)(1e6 * (clock_sec() - from)), __ATOMIC_RELAXED);
-    __atomic_add_fetch(sent < 0 ? &flow_failed : &flow_runs, 1, __ATOMIC_RELAXED);
-    return sent;
-}
-#endif
-
-#ifdef TRACE_CUDA
+#ifdef HX_TRACE_DEVICE
 static int cuda_slab(const uint8_t *su8, size_t gpl, int Z, const int64_t *box,
     const HxAxisKnot *axis, int64_t axis_count, int pz0, int tZ, int tile_z, double *centres) {
     int hZ = (tZ + 1) / 2;
@@ -2907,16 +2663,18 @@ static int cuda_slab(const uint8_t *su8, size_t gpl, int Z, const int64_t *box,
         hx_centre_at(axis, axis_count, (double)(box[0] + pz0 + z), &cxf[z], &cyf[z]);
     for (int hz = 0; hz < hZ; hz++)
         hx_centre_at(axis, axis_count, (double)(box[0] + pz0 + 2 * hz) + 0.5, &cxh[hz], &cyh[hz]);
+    if (!su8)
+        return 0;
     int next0 = pz0 + tZ, next1 = next0 + tile_z < Z ? next0 + tile_z : Z;
     if (next1 > next0) {
         uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
         uintptr_t from = (uintptr_t)(su8 + (size_t)next0 * gpl) & ~(page - 1);
         madvise((void *)from, (uintptr_t)(su8 + (size_t)next1 * gpl) - from, MADV_WILLNEED);
     }
-    return trace_cuda_crest_slab(su8 + (size_t)pz0 * gpl, pz0, tZ, centres);
+    return hx_crest_backend()->slab(su8 + (size_t)pz0 * gpl, pz0, tZ, centres);
 }
 
-static int cuda_surfels(const TraceCudaSurfel *made, int64_t count, const HxAxisKnot *axis,
+static int cuda_surfels(const HxCrestSurfel *made, int64_t count, const HxAxisKnot *axis,
     int64_t axis_count, Surfel **surfels_ptr, int64_t *nsurf_ptr, int64_t *cap_ptr) {
     if (*nsurf_ptr + count > *cap_ptr) {
         int64_t cap = *cap_ptr;
@@ -2930,7 +2688,7 @@ static int cuda_surfels(const TraceCudaSurfel *made, int64_t count, const HxAxis
     }
     Surfel *out = *surfels_ptr + *nsurf_ptr;
     for (int64_t i = 0; i < count; i++) {
-        const TraceCudaSurfel *m = &made[i];
+        const HxCrestSurfel *m = &made[i];
         double gx = m->x, gy = m->y, gz = m->z;
         double ax_x, ax_y;
         hx_centre_at(axis, axis_count, gz, &ax_x, &ax_y);
@@ -3008,7 +2766,32 @@ static int usage(void) {
     return 2;
 }
 
-int main(int argc, char **argv) {
+int hx_ray_host_patches(const HxRayGrid *grid, float radius, Surfel *surfels, SEdge *edges,
+    int32_t *patches, int64_t *cuts) {
+    size_t cells = (size_t)grid->GX * grid->GY * grid->GZ;
+    int *queue = malloc((size_t)(grid->nsurf + 1) * sizeof(int));
+    int *stamp = malloc(cells * sizeof(int));
+    if (!queue || !stamp) {
+        free(queue);
+        free(stamp);
+        return -1;
+    }
+    memset(stamp, -1, cells * sizeof(int));
+    *cuts = 0;
+    *patches = 0;
+    for (int u = 0; u < grid->nsurf; u++)
+        *cuts += hx_y_at(grid, edges, u);
+    for (int seed = 0; seed < grid->nsurf; seed++)
+        if (surfels[seed].patch < 0)
+            hx_grow_at(grid, surfels, seed, (*patches)++, radius, queue, stamp, NULL);
+    free(queue);
+    free(stamp);
+    return 0;
+}
+
+int hx_trace_run(int argc, char **argv, const HxSurfaceSource *source) {
+    stage_count = 0;
+    g_skip_cost = .35;
     const char *field_dir = NULL, *surface_path = NULL, *axis_path = NULL, *out_dir = NULL;
     const char *save_graph_dir = NULL;
     const char *anchor_dir = NULL;
@@ -3022,7 +2805,8 @@ int main(int argc, char **argv) {
     double voxel_um = 9.362, s_min = 0.14, curv_min = 0.006, min_layer_gap = 2.2,
            bridge_reach = 28.0;
     double max_patch_mul = 4.0, stitch_reach = 40.0, consolidate_reach = 84.0;
-    int cuda_crest_wanted = 1, cuda_flow_wanted = 1, timings = 0;
+    int cuda_crest_wanted = 1, cuda_flow_wanted = 1, graph_wanted = 1, device_patches = 1,
+        require_device = 0, timings = 0;
     long online_cpus = sysconf(_SC_NPROCESSORS_ONLN);
     int draw_jobs = online_cpus < 1 ? 1 : (int)online_cpus;
     for (int i = 1; i < argc; i++) {
@@ -3040,6 +2824,10 @@ int main(int argc, char **argv) {
             have_box = !parse_box_arg(argv[++i], box);
         else if (!strcmp(argv[i], "--curl") && i + 1 < argc)
             curl = atoi(argv[++i]) >= 0 ? 1 : -1;
+        else if (!strcmp(argv[i], "--tile-z") && i + 1 < argc)
+            tile_z = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--tile-yx") && i + 1 < argc)
+            tile_yx = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--stride") && i + 1 < argc)
             stride = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--voxel") && i + 1 < argc)
@@ -3088,12 +2876,18 @@ int main(int argc, char **argv) {
             skip_emit = 1;
         else if (!strcmp(argv[i], "--verbose"))
             verbose = 1;
-        else if (!strcmp(argv[i], "--no-cuda"))
-            cuda_crest_wanted = cuda_flow_wanted = 0;
+        else if (!strcmp(argv[i], "--no-device") || !strcmp(argv[i], "--no-cuda"))
+            graph_wanted = cuda_crest_wanted = cuda_flow_wanted = 0;
         else if (!strcmp(argv[i], "--no-cuda-crest"))
             cuda_crest_wanted = 0;
+        else if (!strcmp(argv[i], "--no-cuda-patches"))
+            device_patches = 0;
+        else if (!strcmp(argv[i], "--no-cuda-graph"))
+            graph_wanted = 0;
         else if (!strcmp(argv[i], "--no-cuda-flow"))
             cuda_flow_wanted = 0;
+        else if (!strcmp(argv[i], "--require-device"))
+            require_device = 1;
         else if (!strcmp(argv[i], "--timings"))
             timings = 1;
         else if (!strcmp(argv[i], "--draw-jobs") && i + 1 < argc)
@@ -3107,12 +2901,19 @@ int main(int argc, char **argv) {
             return usage();
         }
     }
-    if ((!field_dir && !surface_path) || !axis_path || !out_dir || !have_box)
+    if (stride <= 0 || tile_z < stride || tile_yx < stride || tile_z > 512 || tile_yx > 1024)
+        return usage();
+    if (source &&
+        (field_dir || surface_path || !skip_emit || !cuda_crest_wanted || !graph_wanted ||
+            stride < 1 || tile_pad < 2 * stride + 4))
+        return usage();
+    if ((!source && !field_dir && !surface_path) || !axis_path || !out_dir || !have_box)
         return usage();
     double t0 = clock_sec();
     stage_from = t0;
     (void)cuda_crest_wanted;
     (void)cuda_flow_wanted;
+    (void)device_patches;
     if (draw_jobs < 1)
         draw_jobs = 1;
     HxAxisKnot *axis = NULL;
@@ -3124,7 +2925,16 @@ int main(int argc, char **argv) {
     char pathbuf[4096];
     NpyArray surf_npy = {0}, bar_npy = {0}, nrm_npy = {0}, pha_npy = {0}, spc_npy = {0},
              aff_npy = {0};
-    if (surface_path) {
+    if (source) {
+        surf_npy.ndim = 3;
+        surf_npy.itemsize = 1;
+        for (int d = 0; d < 3; d++) {
+            int64_t size = box[2 * d + 1] - box[2 * d];
+            if (size <= 0 || size > INT32_MAX)
+                return 1;
+            surf_npy.shape[d] = size;
+        }
+    } else if (surface_path) {
         if (map_npy(surface_path, &surf_npy)) {
             fprintf(stderr, "trace: cannot map %s\n", surface_path);
             return 1;
@@ -3181,6 +2991,15 @@ int main(int argc, char **argv) {
     tile_yx = (tile_yx / stride) * stride;
     if (tile_yx < stride)
         tile_yx = stride;
+    if (ncells > INT32_MAX) {
+        fprintf(stderr, "trace: cell indices exceed graph format\n");
+        return 1;
+    }
+    HxTileGraph tiles = {.grid = {GZ, GY, GX}};
+    int tile_edges = 0;
+#ifdef HX_TRACE_DEVICE
+    double tile_edge_seconds = 0;
+#endif
     int64_t total_crest = 0;
     int64_t surf_cap = 1 << 18, nsurf = 0;
     Surfel *surfels = malloc((size_t)surf_cap * sizeof(*surfels));
@@ -3188,11 +3007,11 @@ int main(int argc, char **argv) {
     size_t gpl = (size_t)Y * X;
     int tiles_run = 0, tiles_skipped = 0;
     stage_done("load");
-#ifdef TRACE_CUDA
     int cuda_crest = 0;
+#ifdef HX_TRACE_DEVICE
     double *cuda_centres = NULL;
-    if (cuda_crest_wanted && !bu8 && !ni8 && !pi8 && !spu8 && !trace_cuda_open()) {
-        TraceCudaCrest setup = {.Z = Z,
+    if (cuda_crest_wanted && !bu8 && !ni8 && !pi8 && !spu8 && !hx_crest_backend()->open()) {
+        HxCrestConfig setup = {.Z = Z,
             .Y = Y,
             .X = X,
             .GY = GY,
@@ -3210,19 +3029,44 @@ int main(int argc, char **argv) {
         setup.r_hs = gaussian_1d_kernel(0.90f, setup.k_hs, 32);
         setup.r_hj = gaussian_1d_kernel(2.5f, setup.k_hj, 32);
         cuda_centres = malloc((size_t)4 * (tile_z + 2 * tile_pad) * sizeof(double));
-        cuda_crest = cuda_centres && !trace_cuda_crest_begin(&setup);
+        cuda_crest = cuda_centres && !hx_crest_backend()->begin(&setup, source != NULL);
+    }
+#ifdef HX_TRACE_GRAPH
+    tile_edges = cuda_crest && graph_wanted && !au8 && tile_pad >= stride * 2 + 4 &&
+        tile_z % stride == 0 && tile_yx % stride == 0;
+    if (tile_edges) {
+        tiles.base = malloc((size_t)ncells * sizeof(int));
+        tiles.count = calloc((size_t)ncells, sizeof(int));
+        if (!tiles.base || !tiles.count)
+            return 1;
     }
 #endif
+#endif
+    int require_edges = source != NULL;
+#ifdef HX_TRACE_GRAPH
+    require_edges |= require_device;
+#endif
+    if (require_edges && !tile_edges) {
+        fprintf(stderr, "trace: device crest and edges are required by this trace\n");
+        return 1;
+    }
+    if (require_device && !cuda_crest) {
+        fprintf(stderr, "trace: requested crest device unavailable\n");
+        return 1;
+    }
     for (int za = 0; za < Z; za += tile_z) {
         int zb = za + tile_z < Z ? za + tile_z : Z;
         int pz0 = za - tile_pad > 0 ? za - tile_pad : 0;
         int pz1 = zb + tile_pad < Z ? zb + tile_pad : Z;
         int tZ = pz1 - pz0;
-#ifdef TRACE_CUDA
+#ifdef HX_TRACE_DEVICE
         if (cuda_crest &&
             cuda_slab(su8, gpl, Z, box, axis, axis_count, pz0, tZ, tile_z, cuda_centres)) {
+            if (source || require_device)
+                return 1;
+            tile_edges = 0;
             cuda_crest = 0;
-            fprintf(stderr, "trace: CUDA crest failed, continuing on the CPU\n");
+            fprintf(stderr, "trace: device crest failed, continuing on the CPU\n");
         }
 #endif
         for (int ya = 0; ya < Y; ya += tile_yx) {
@@ -3235,7 +3079,25 @@ int main(int argc, char **argv) {
                 int px0 = xa - tile_pad > 0 ? xa - tile_pad : 0;
                 int px1 = xb + tile_pad < X ? xb + tile_pad : X;
                 int tX = px1 - px0;
-                int any_fg = 0;
+                int any_fg = source != NULL;
+#ifdef HX_TRACE_DEVICE
+                HxCrestTile tile = {za, zb, ya, yb, xa, xb, pz0, pz1, py0, py1, px0, px1};
+                if (source) {
+                    int64_t bounds[] = {box[0] + pz0, box[0] + pz1, box[2] + py0, box[2] + py1,
+                        box[4] + px0, box[4] + px1, box[0] + za, box[0] + zb, box[2] + ya,
+                        box[2] + yb, box[4] + xa, box[4] + xb};
+                    HxSurfaceView view = {0};
+                    int result = source->read(source->context, bounds, &view);
+                    if (result < 0)
+                        return 1;
+                    if (result > 0) {
+                        tiles_skipped++;
+                        continue;
+                    }
+                    if (hx_crest_backend()->view(&tile, view, cuda_centres))
+                        return 1;
+                }
+#endif
                 for (int z = za; z < zb && !any_fg; z += 4)
                     for (int y = ya; y < yb && !any_fg; y += 4) {
                         const uint8_t *row = su8 + (size_t)z * gpl + (size_t)y * X;
@@ -3250,19 +3112,48 @@ int main(int argc, char **argv) {
                     continue;
                 }
                 tiles_run++;
-#ifdef TRACE_CUDA
+#ifdef HX_TRACE_DEVICE
                 if (cuda_crest) {
-                    TraceCudaTile tile = {za, zb, ya, yb, xa, xb, pz0, pz1, py0, py1, px0, px1};
-                    const TraceCudaSurfel *made = NULL;
+#ifdef HX_TRACE_GRAPH
+                    int64_t start = nsurf;
+#endif
+                    const HxCrestSurfel *made = NULL;
                     int64_t made_count = 0, tile_points = 0;
-                    if (!trace_cuda_crest_tile(&tile, &made, &made_count, &tile_points) &&
+                    if (!hx_crest_backend()->tile(&tile, &made, &made_count, &tile_points) &&
                         !cuda_surfels(
                             made, made_count, axis, axis_count, &surfels, &nsurf, &surf_cap)) {
+#ifdef HX_TRACE_GRAPH
+                        if (tile_edges && made_count) {
+                            if (nsurf > INT32_MAX)
+                                return 1;
+                            HxEdgeTile info = {.volume = {Z, Y, X},
+                                .origin = {pz0, py0, px0},
+                                .stride = stride,
+                                .previous = (int)start};
+                            int lo[] = {za, ya, xa}, hi[] = {zb, yb, xb};
+                            memcpy(info.box, box, sizeof(info.box));
+                            for (int a = 0; a < 3; a++) {
+                                info.first[a] = clampi(lo[a] / stride - 1, 0, tiles.grid[a] - 1);
+                                info.shape[a] =
+                                    clampi((hi[a] - 1) / stride + 1, 0, tiles.grid[a] - 1) -
+                                    info.first[a] + 1;
+                            }
+                            HxSurfaceView view = hx_crest_backend()->tile_view(&tile);
+                            double edge_start = clock_sec();
+                            if (hx_trace_tile_edges(&tiles, &info, &view, surfels, start, nsurf,
+                                    hx_trace_device_edges))
+                                return 1;
+                            tile_edge_seconds += clock_sec() - edge_start;
+                        }
+#endif
                         total_crest += tile_points;
                         continue;
                     }
+                    if (source || require_device)
+                        return 1;
+                    tile_edges = 0;
                     cuda_crest = 0;
-                    fprintf(stderr, "trace: CUDA crest failed, continuing on the CPU\n");
+                    fprintf(stderr, "trace: device crest failed, continuing on the CPU\n");
                 }
 #endif
                 size_t tvox = (size_t)tZ * tY * tX;
@@ -3528,17 +3419,18 @@ int main(int argc, char **argv) {
             }
         }
     }
-#ifdef TRACE_CUDA
-    TraceCudaStats cuda_stats = {0};
+#ifdef HX_TRACE_DEVICE
+    HxCrestStats cuda_stats = {0};
     if (cuda_centres) {
-        trace_cuda_crest_end(&cuda_stats);
+        hx_crest_backend()->end(&cuda_stats);
         free(cuda_centres);
     }
     if (cuda_stats.tiles)
-        printf("trace: CUDA crest on %lld of %d tiles (%.2f GB in %lld slabs %.2fs, "
+        printf("trace: %s crest on %lld of %d tiles (%.2f GB in %lld slabs %.2fs, "
                "kernels %.2fs, binning %.2fs)\n",
-            (long long)cuda_stats.tiles, tiles_run, (double)cuda_stats.bytes / 1e9,
-            (long long)cuda_stats.slabs, cuda_stats.upload, cuda_stats.kernels, cuda_stats.binning);
+            hx_crest_backend()->tile_view ? "CUDA" : "Metal", (long long)cuda_stats.tiles,
+            tiles_run, (double)cuda_stats.bytes / 1e9, (long long)cuda_stats.slabs,
+            cuda_stats.upload, cuda_stats.kernels, cuda_stats.binning);
 #endif
     printf("trace: %d tiles (%d skipped) -> %lld sub-voxel crest points -> %lld clean "
            "stride-%d surfels (%.2fs)\n",
@@ -3547,6 +3439,8 @@ int main(int argc, char **argv) {
     fflush(stdout);
     stage_done("crest");
 
+    free(tiles.base);
+    free(tiles.count);
     int32_t *cell_first = calloc((size_t)ncells + 1, sizeof(int32_t));
     for (int64_t i = 0; i < nsurf; i++)
         cell_first[surfels[i].cell + 1]++;
@@ -3555,15 +3449,32 @@ int main(int argc, char **argv) {
     Surfel *sorted_surfels = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(*sorted_surfels));
     int32_t *cell_cur = malloc((size_t)(ncells + 1) * sizeof(int32_t));
     memcpy(cell_cur, cell_first, (size_t)(ncells + 1) * sizeof(int32_t));
-    for (int64_t i = 0; i < nsurf; i++)
-        sorted_surfels[cell_cur[surfels[i].cell]++] = surfels[i];
+    int32_t *remap = tile_edges ? malloc((size_t)(nsurf + 1) * sizeof(int32_t)) : NULL;
+    if (tile_edges && !remap)
+        return 1;
+    for (int64_t i = 0; i < nsurf; i++) {
+        int id = cell_cur[surfels[i].cell]++;
+        sorted_surfels[id] = surfels[i];
+        if (remap)
+            remap[i] = id;
+    }
+    if (remap) {
+        for (int64_t i = 0; i < tiles.length; i++) {
+            int a = remap[tiles.edges[i].a], b = remap[tiles.edges[i].b];
+            tiles.edges[i].a = a < b ? a : b;
+            tiles.edges[i].b = a < b ? b : a;
+        }
+        free(remap);
+    }
     free(cell_cur);
     free(surfels);
     surfels = sorted_surfels;
 
     int64_t edge_cap = nsurf * 8 + 65536;
-    SEdge *edges = malloc((size_t)edge_cap * sizeof(*edges));
-    int64_t nedges = 0;
+    SEdge *edges = tile_edges ? tiles.edges : malloc((size_t)edge_cap * sizeof(SEdge));
+    int64_t nedges = tile_edges ? tiles.length : 0;
+    if (!tile_edges)
+        free(tiles.edges);
     float max_dt = 1.85f * stride;
     float max_dn = fminf(2.4f, 0.35f * stride);
     DirectEdgeJob dej = {.surfels = surfels,
@@ -3587,9 +3498,11 @@ int main(int argc, char **argv) {
         .ecap_ptr = &edge_cap};
     memcpy(dej.box, box, sizeof(box));
     pthread_mutex_init(&dej.mu, NULL);
-    each_block((size_t)GZ, &dej, direct_edge_worker);
+    if (!tile_edges)
+        each_block((size_t)GZ, &dej, direct_edge_worker);
     pthread_mutex_destroy(&dej.mu);
-    qsort(edges, (size_t)nedges, sizeof(*edges), sedge_cmp);
+    if (nedges)
+        qsort(edges, (size_t)nedges, sizeof(*edges), sedge_cmp);
 
     int64_t *adj_off = calloc((size_t)nsurf + 1, sizeof(int64_t));
     for (int64_t e = 0; e < nedges; e++) {
@@ -3611,82 +3524,48 @@ int main(int argc, char **argv) {
     }
     free(cur);
 
+    stage_done("edge_index");
+    HxRayGrid ray_grid = {.surfels = surfels,
+        .edges = edges,
+        .adj_off = adj_off,
+        .adj_to = adj_to,
+        .adj_eid = adj_eid,
+        .cell_first = cell_first,
+        .bu8 = bu8,
+        .pi8 = pi8,
+        .ni8 = ni8,
+        .vox = vox,
+        .nsurf = nsurf,
+        .nedges = nedges,
+        .X = X,
+        .Y = Y,
+        .Z = Z,
+        .GX = GX,
+        .GY = GY,
+        .GZ = GZ,
+        .stride = stride,
+        .curl = curl};
+    memcpy(ray_grid.box, box, sizeof(box));
+    const HxRayBackend *ray_backend = NULL;
+    void *ray_device = NULL;
     int64_t y_cuts = 0;
-    for (int64_t u = 0; u < nsurf; u++) {
-        const Surfel *su = &surfels[u];
-        int64_t f0 = adj_off[u], f1 = adj_off[u + 1];
-        for (int64_t i = f0; i < f1; i++) {
-            if (edges[adj_eid[i]].cut)
-                continue;
-            const Surfel *s1 = &surfels[adj_to[i]];
-            for (int64_t j = i + 1; j < f1; j++) {
-                if (edges[adj_eid[j]].cut)
-                    continue;
-                const Surfel *s2 = &surfels[adj_to[j]];
-                float dx = s2->x - s1->x, dy = s2->y - s1->y, dz = s2->z - s1->z;
-                float dn = fabsf(dx * su->nx + dy * su->ny + dz * su->nz);
-                if (dn <= 2.5f)
-                    continue;
-                float dt = sqrtf(fmaxf(0.0f, dx * dx + dy * dy + dz * dz - dn * dn));
-                if (dt < 1.15f * stride) {
-                    int32_t drop =
-                        edges[adj_eid[i]].w < edges[adj_eid[j]].w ? adj_eid[i] : adj_eid[j];
-                    if (!edges[drop].cut) {
-                        edges[drop].cut = 1;
-                        y_cuts++;
-                    }
-                }
-            }
-        }
-    }
-    printf("trace: %lld direct edges (%lld Y-junction cuts) (%.2fs)\n", (long long)nedges,
-        (long long)y_cuts, clock_sec() - t0);
-    fflush(stdout);
-    stage_done("direct_edges");
-
-    int32_t *queue = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(int32_t));
-    int32_t *cell_stamp = malloc((size_t)ncells * sizeof(int32_t));
-    memset(cell_stamp, -1, (size_t)ncells * sizeof(int32_t));
     int32_t npatches = 0;
     float max_patch_r = (float)(max_patch_mul * stride);
-    for (int64_t seed = 0; seed < nsurf; seed++) {
-        if (surfels[seed].patch >= 0)
-            continue;
-        int32_t pid = npatches++;
-        surfels[seed].patch = pid;
-        cell_stamp[surfels[seed].cell] = pid;
-        int64_t head = 0, tail = 0;
-        queue[tail++] = (int32_t)seed;
-        float sx0 = surfels[seed].x, sy0 = surfels[seed].y, sz0 = surfels[seed].z;
-        float snx0 = surfels[seed].nx, sny0 = surfels[seed].ny, snz0 = surfels[seed].nz;
-        while (head < tail) {
-            int32_t u = queue[head++];
-            for (int64_t e = adj_off[u]; e < adj_off[u + 1]; e++) {
-                int32_t eid = adj_eid[e];
-                if (edges[eid].cut || edges[eid].w < 0.20f)
-                    continue;
-                int32_t v = adj_to[e];
-                if (surfels[v].patch >= 0)
-                    continue;
-                if (cell_stamp[surfels[v].cell] == pid)
-                    continue;
-                float dx = surfels[v].x - sx0, dy = surfels[v].y - sy0, dz = surfels[v].z - sz0;
-                if (dx * dx + dy * dy + dz * dz > max_patch_r * max_patch_r)
-                    continue;
-                float dn_seed = fabsf(dx * snx0 + dy * sny0 + dz * snz0);
-                if (dn_seed > 2.8f)
-                    continue;
-                float ca_seed = surfels[v].nx * snx0 + surfels[v].ny * sny0 + surfels[v].nz * snz0;
-                if (ca_seed < 0.90f)
-                    continue;
-                surfels[v].patch = pid;
-                cell_stamp[surfels[v].cell] = pid;
-                queue[tail++] = v;
-            }
-        }
+#ifdef HX_TRACE_GRAPH
+    if (tile_edges && nsurf && device_patches) {
+        ray_backend = hx_ray_backend();
+        ray_device = ray_backend->open(&ray_grid);
+        if (!ray_device ||
+            ray_backend->patch(ray_device, max_patch_r, surfels, edges, &npatches, &y_cuts))
+            return 1;
     }
-    free(cell_stamp);
-
+#endif
+    if (!ray_device &&
+        hx_ray_host_patches(&ray_grid, max_patch_r, surfels, edges, &npatches, &y_cuts))
+        return 1;
+    printf("trace: %lld direct edges (%lld Y-junction cuts) (%.2fs)\n", (long long)nedges,
+        (long long)y_cuts, clock_sec() - t0);
+    stage_done("patch_growth_and_cuts");
     float *patch_theta = calloc((size_t)(npatches ? npatches : 1), sizeof(float));
     int32_t *patch_size = calloc((size_t)(npatches ? npatches : 1), sizeof(int32_t));
     float *patch_best = calloc((size_t)(npatches ? npatches : 1), sizeof(float));
@@ -3702,206 +3581,58 @@ int main(int argc, char **argv) {
     fflush(stdout);
     stage_done("patches");
 
-    int64_t bcap = nsurf / 2 + 4096, bcnt = 0;
-    SEdge *bridges = malloc((size_t)bcap * sizeof(*bridges));
-    if (bridge_reach > 1.0) {
-        for (int64_t u = 0; u < nsurf; u++) {
-            const Surfel *su = &surfels[u];
-            if (su->score < 0.20f)
-                continue;
-            double e1x = -su->ny, e1y = su->nx, e1z = 0.0;
-            double l1 = hypot(e1x, e1y);
-            if (l1 < 1e-3) {
-                e1x = 1.0;
-                e1y = 0.0;
-            } else {
-                e1x /= l1;
-                e1y /= l1;
+#ifdef HX_TRACE_GRAPH
+    if (!ray_device && tile_edges && nsurf) {
+        ray_backend = hx_ray_backend();
+        ray_device = ray_backend->open(&ray_grid);
+        if (!ray_device)
+            return 1;
+    }
+#endif
+    int64_t bcnt = 0, rcnt = 0, mcnt = 0, mcap = 4096;
+    SEdge *bridges = NULL;
+    RayObs *rays = NULL;
+    PairI32 *mpairs = NULL;
+    if (ray_device) {
+        if (ray_backend->geometry(
+                ray_device, bridge_reach, &bridges, &bcnt, &rays, &rcnt, &mpairs, &mcnt))
+            return 1;
+        mcap = mcnt;
+    } else {
+        int64_t bcap = 4096;
+        bridges = malloc(bcap * sizeof(*bridges));
+        mpairs = malloc(mcap * sizeof(*mpairs));
+        rays = malloc((size_t)(nsurf + 1) * sizeof(*rays));
+        if (!bridges || !mpairs || !rays)
+            return 1;
+        for (int u = 0; u < nsurf; u++) {
+            if (bcnt + 4 > bcap) {
+                bcap *= 2;
+                bridges = realloc(bridges, (size_t)bcap * sizeof(*bridges));
+                if (!bridges)
+                    return 1;
             }
-            double dn1 = e1x * su->nx + e1y * su->ny;
-            e1x -= dn1 * su->nx;
-            e1y -= dn1 * su->ny;
-            e1z -= dn1 * su->nz;
-            l1 = sqrt(e1x * e1x + e1y * e1y + e1z * e1z) + 1e-9;
-            e1x /= l1;
-            e1y /= l1;
-            e1z /= l1;
-            double e2x = su->ny * e1z - su->nz * e1y;
-            double e2y = su->nz * e1x - su->nx * e1z;
-            double e2z = su->nx * e1y - su->ny * e1x;
-            int has_dir[4] = {0, 0, 0, 0};
-            for (int64_t e = adj_off[u]; e < adj_off[u + 1]; e++) {
-                if (edges[adj_eid[e]].cut)
-                    continue;
-                const Surfel *sv = &surfels[adj_to[e]];
-                double dx = sv->x - su->x, dy = sv->y - su->y, dz = sv->z - su->z;
-                double d1 = dx * e1x + dy * e1y + dz * e1z;
-                double d2 = dx * e2x + dy * e2y + dz * e2z;
-                if (d1 > 0.4 * stride)
-                    has_dir[0] = 1;
-                if (d1 < -0.4 * stride)
-                    has_dir[1] = 1;
-                if (d2 > 0.4 * stride)
-                    has_dir[2] = 1;
-                if (d2 < -0.4 * stride)
-                    has_dir[3] = 1;
+            if (mcnt + 84 > mcap) {
+                mcap *= 2;
+                mpairs = realloc(mpairs, (size_t)mcap * sizeof(*mpairs));
+                if (!mpairs)
+                    return 1;
             }
-            double dirs[4][3] = {
-                {e1x, e1y, e1z}, {-e1x, -e1y, -e1z}, {e2x, e2y, e2z}, {-e2x, -e2y, -e2z}};
-            for (int d = 0; d < 4; d++) {
-                if (has_dir[d])
-                    continue;
-                double px = su->x - box[4], py = su->y - box[2], pz = su->z - box[0];
-                double tx = dirs[d][0], ty = dirs[d][1], tz = dirs[d][2];
-                int hit_v = -1;
-                float hit_d = 1e9f;
-                for (double dist = 2.0; dist <= bridge_reach && hit_v < 0; dist += 2.0) {
-                    px += 2.0 * tx;
-                    py += 2.0 * ty;
-                    pz += 2.0 * tz;
-                    if (px < 2 || px >= X - 2 || py < 2 || py >= Y - 2 || pz < 2 || pz >= Z - 2)
-                        break;
-                    if (ni8) {
-                        size_t vi = ((size_t)(int)pz * Y + (int)py) * X + (int)px;
-                        double nxi = ni8[vi] * (1.0 / 127.0);
-                        double nyi = ni8[vox + vi] * (1.0 / 127.0);
-                        double nzi = ni8[2 * vox + vi] * (1.0 / 127.0);
-                        double nl = sqrt(nxi * nxi + nyi * nyi + nzi * nzi);
-                        if (nl > 0.25) {
-                            nxi /= nl;
-                            nyi /= nl;
-                            nzi /= nl;
-                            double tn = tx * nxi + ty * nyi + tz * nzi;
-                            tx -= tn * nxi;
-                            ty -= tn * nyi;
-                            tz -= tn * nzi;
-                            double tl = sqrt(tx * tx + ty * ty + tz * tz);
-                            if (tl < 0.3)
-                                break;
-                            tx /= tl;
-                            ty /= tl;
-                            tz /= tl;
-                        }
-                    }
-                    if (dist < 0.9 * stride)
-                        continue;
-                    int cz = clampi((int)(pz / stride), 0, GZ - 1);
-                    int cy = clampi((int)(py / stride), 0, GY - 1);
-                    int cx = clampi((int)(px / stride), 0, GX - 1);
-                    int32_t cell = (int32_t)(((int64_t)cz * GY + cy) * GX + cx);
-                    for (int32_t v = cell_first[cell]; v < cell_first[cell + 1]; v++) {
-                        if (surfels[v].patch == su->patch)
-                            continue;
-                        const Surfel *sv = &surfels[v];
-                        float ca = su->nx * sv->nx + su->ny * sv->ny + su->nz * sv->nz;
-                        if (ca < 0.88f)
-                            continue;
-                        double dx = (sv->x - box[4]) - px, dy = (sv->y - box[2]) - py,
-                               dz = (sv->z - box[0]) - pz;
-                        double dn = fabs(dx * sv->nx + dy * sv->ny + dz * sv->nz);
-                        double dd = sqrt(dx * dx + dy * dy + dz * dz);
-                        if (dn < 2.0 && dd < 0.85 * stride && (float)dd < hit_d) {
-                            hit_d = (float)dd;
-                            hit_v = v;
-                        }
-                    }
-                }
-                if (hit_v >= 0) {
-                    const Surfel *sv = &surfels[hit_v];
-                    if (pi8 && (su->cos_w * sv->cos_w + su->sin_w * sv->sin_w) < 0.25f)
-                        continue;
-                    if (bcnt == bcap) {
-                        bcap *= 2;
-                        bridges = realloc(bridges, (size_t)bcap * sizeof(*bridges));
-                    }
-                    int32_t a = (int32_t)u < hit_v ? (int32_t)u : hit_v;
-                    int32_t b = (int32_t)u < hit_v ? hit_v : (int32_t)u;
-                    bridges[bcnt++] = (SEdge){a, b, 0.35f * fminf(su->score, sv->score), 0, 1};
-                }
-            }
+            bcnt += hx_gap_at(&ray_grid, u, bridge_reach, bridges + bcnt);
+            int pairs = 0;
+            rcnt += hx_normal_at(&ray_grid, u, rays + rcnt, mpairs + mcnt, &pairs);
+            mcnt += pairs;
         }
     }
     printf("trace: %lld tangential gap-bridge candidates (%.2fs)\n", (long long)bcnt,
         clock_sec() - t0);
-    fflush(stdout);
-    stage_done("gap_bridges");
-
-    int64_t rcap = nsurf + 65536, rcnt = 0;
-    RayObs *rays = malloc((size_t)rcap * sizeof(*rays));
-    float *ray_dists = malloc((size_t)rcap * sizeof(float));
-    int64_t rdist_cnt = 0;
-    int64_t mcap = nsurf * 4 + 65536, mcnt = 0;
-    PairI32 *mpairs = malloc((size_t)mcap * sizeof(*mpairs));
-    for (int64_t u = 0; u < nsurf; u++) {
-        const Surfel *su = &surfels[u];
-        double px = su->x - box[4], py = su->y - box[2], pz = su->z - box[0];
-        double rx = su->nx, ry = su->ny, rz = su->nz;
-        int hit_v = -1;
-        float hit_t = 0.0f;
-        double hit_phase = 0.0;
-        double phase_acc = 0.0;
-        double prev_phi = pi8 ? atan2(su->sin_w, su->cos_w) : 0.0;
-        int32_t last_mp = -1;
-        for (double t = 2.5; t <= 44.0; t += 1.0) {
-            double qx = px + t * rx, qy = py + t * ry, qz = pz + t * rz;
-            if (qx < 1 || qx >= X - 1 || qy < 1 || qy >= Y - 1 || qz < 1 || qz >= Z - 1)
-                break;
-            if (pi8 && hit_v < 0) {
-                size_t vi = ((size_t)(int)qz * Y + (int)qy) * X + (int)qx;
-                double cur_phi = atan2((double)pi8[vox + vi], (double)pi8[vi]);
-                double dphi = cur_phi - prev_phi;
-                if (dphi > M_PI)
-                    dphi -= 2.0 * M_PI;
-                else if (dphi < -M_PI)
-                    dphi += 2.0 * M_PI;
-                phase_acc += dphi;
-                prev_phi = cur_phi;
-            }
-            int cz = clampi((int)(qz / stride), 0, GZ - 1);
-            int cy = clampi((int)(qy / stride), 0, GY - 1);
-            int cx = clampi((int)(qx / stride), 0, GX - 1);
-            int32_t cell = (int32_t)(((int64_t)cz * GY + cy) * GX + cx);
-            for (int32_t v = cell_first[cell]; v < cell_first[cell + 1]; v++) {
-                if (surfels[v].patch == su->patch)
-                    continue;
-                const Surfel *sv = &surfels[v];
-                if (su->nx * sv->nx + su->ny * sv->ny + su->nz * sv->nz < 0.72f)
-                    continue;
-                double dx = sv->x - su->x, dy = sv->y - su->y, dz = sv->z - su->z;
-                double proj = dx * rx + dy * ry + dz * rz;
-                if (proj < 2.2 || proj > 44.0)
-                    continue;
-                double lat2 = dx * dx + dy * dy + dz * dz - proj * proj;
-                if (lat2 <= (0.75 * stride) * (0.75 * stride)) {
-                    if (hit_v < 0 && proj <= 44.0) {
-                        hit_v = v;
-                        hit_t = (float)proj;
-                        hit_phase = phase_acc;
-                    }
-                    if (proj <= 28.0 && sv->patch != last_mp) {
-                        last_mp = sv->patch;
-                        if (mcnt + 2 >= mcap) {
-                            mcap *= 2;
-                            mpairs = realloc(mpairs, (size_t)mcap * sizeof(*mpairs));
-                        }
-                        mpairs[mcnt++] = (PairI32){su->patch, sv->patch};
-                        mpairs[mcnt++] = (PairI32){sv->patch, su->patch};
-                    }
-                    break;
-                }
-            }
-        }
-        if (hit_v >= 0) {
-            if (rcnt == rcap) {
-                rcap *= 2;
-                rays = realloc(rays, (size_t)rcap * sizeof(*rays));
-                ray_dists = realloc(ray_dists, (size_t)rcap * sizeof(float));
-            }
-            rays[rcnt++] = (RayObs){
-                su->patch, surfels[hit_v].patch, hit_t, (float)(hit_phase / (2.0 * M_PI)), 1};
-            ray_dists[rdist_cnt++] = hit_t;
-        }
-    }
+    stage_done("gap_and_normal_rays");
+    float *ray_dists = malloc((size_t)(rcnt + 1) * sizeof(float));
+    if (!ray_dists)
+        return 1;
+    int64_t rdist_cnt = rcnt;
+    for (int64_t i = 0; i < rcnt; i++)
+        ray_dists[i] = rays[i].dist;
     float med_gap = 12.0f;
     if (rdist_cnt > 10) {
         qsort(ray_dists, (size_t)rdist_cnt, sizeof(float), float_cmp);
@@ -3964,7 +3695,7 @@ int main(int argc, char **argv) {
                 if (pa == pb)
                     continue;
                 if (mcnt + 4 >= mcap) {
-                    mcap *= 2;
+                    mcap = mcap * 2 + 16;
                     mpairs = realloc(mpairs, (size_t)mcap * sizeof(*mpairs));
                 }
                 mpairs[mcnt++] = (PairI32){pa, pb};
@@ -4050,13 +3781,6 @@ int main(int argc, char **argv) {
             anchor_dir, anchor.graphs, (long long)anchor.matched, anchor.grounds, clock_sec() - t0);
         fflush(stdout);
     }
-#ifdef HERCULEX_CUDA_FLOW
-    HxDeviceFlow df = {counted_flow_open, counted_flow_run, hx_flow_close};
-    if (cuda_flow_wanted && anchor.grounds == 0)
-        hx_level_device(&df);
-    else if (cuda_flow_wanted)
-        printf("trace: anchored solve: min-cut on the CPU\n");
-#endif
     int32_t nsolve = npatches + anchor.grounds;
 
     qsort(mpairs, (size_t)mcnt, sizeof(*mpairs), pair_i32_cmp);
@@ -4105,8 +3829,29 @@ int main(int argc, char **argv) {
     }
     int64_t slog[3] = {0};
     stage_done("terms");
-    if (npatches > 1 && mterms > 0)
-        hx_level_minimize(nsolve, mterms, tp, tq, tk, tup, tdn, pw, 32, slog);
+    const HxLevelBackend *backend = NULL;
+    void *device = NULL;
+#ifdef HX_LEVEL_DEVICE_ENABLED
+    if (cuda_flow_wanted && npatches > 1 && mterms) {
+        backend = hx_flow_backend();
+        device = hx_level_prepare(backend, nsolve, mterms, tp, tq, tk);
+        if (!device) {
+            fprintf(
+                stderr, "trace: device winding allocation failed; use --no-cuda-flow for CPU\n");
+            return 1;
+        }
+        draw_jobs = 0;
+    }
+#endif
+    if (npatches > 1 && mterms > 0) {
+        int64_t cuts = device
+            ? backend->solve(device, tup, tdn, pw, 32, slog)
+            : hx_level_minimize(nsolve, mterms, tp, tq, tk, tup, tdn, pw, 32, slog);
+        if (cuts < 0) {
+            fprintf(stderr, "trace: winding solve failed\n");
+            return 1;
+        }
+    }
     stage_done("exact_solve");
     if (anchor.grounds > 0) {
         int32_t shift = pw[npatches + anchor.main_ground];
@@ -4140,42 +3885,55 @@ int main(int argc, char **argv) {
     if (draw_jobs > draws)
         draw_jobs = draws;
     int32_t *votes = calloc((size_t)(mterms ? mterms : 1), sizeof(int32_t));
-    int32_t *dup = malloc((size_t)draw_jobs * (size_t)(mterms ? mterms : 1) * sizeof(int32_t));
-    int32_t *ddn = malloc((size_t)draw_jobs * (size_t)(mterms ? mterms : 1) * sizeof(int32_t));
-    int32_t *dw = malloc((size_t)draw_jobs * (size_t)(nsolve ? nsolve : 1) * sizeof(int32_t));
-    DrawJob draw = {.nsolve = nsolve,
-        .mterms = mterms,
-        .tp = tp,
-        .tq = tq,
-        .tk = tk,
-        .up = dup,
-        .down = ddn,
-        .windings = dw};
     uint64_t rng = UINT64_C(0x5eed1545cafe0001);
-    for (int d = 0; d < draws && npatches > 1 && mterms > 0; d += draw_jobs) {
-        int batch = draws - d < draw_jobs ? draws - d : draw_jobs;
-        for (int b = 0; b < batch; b++) {
-            int32_t *bup = dup + (size_t)b * mterms, *bdn = ddn + (size_t)b * mterms;
-            memcpy(dw + (size_t)b * nsolve, pw, (size_t)nsolve * sizeof(int32_t));
-            for (int64_t i = 0; i < mterms; i++) {
-                double mul = 0.25 + 0.75 * rng_exp(&rng);
-                bup[i] = (int32_t)fmin(1000000.0, fmax(1.0, lrint(tup[i] * mul)));
-                bdn[i] = (int32_t)fmin(1000000.0, fmax(1.0, lrint(tdn[i] * mul)));
+    if (device) {
+        int failed = backend->draws(device, draws, rng, votes);
+        backend->close(device);
+        if (failed) {
+            fprintf(stderr, "trace: device winding draws failed\n");
+            return 1;
+        }
+    } else {
+        int32_t *dup = malloc((size_t)draw_jobs * (size_t)(mterms ? mterms : 1) * sizeof(int32_t));
+        int32_t *ddn = malloc((size_t)draw_jobs * (size_t)(mterms ? mterms : 1) * sizeof(int32_t));
+        int32_t *dw = malloc((size_t)draw_jobs * (size_t)(nsolve ? nsolve : 1) * sizeof(int32_t));
+        DrawJob draw = {.nsolve = nsolve,
+            .mterms = mterms,
+            .tp = tp,
+            .tq = tq,
+            .tk = tk,
+            .up = dup,
+            .down = ddn,
+            .windings = dw};
+        for (int d = 0; d < draws && npatches > 1 && mterms > 0; d += draw_jobs) {
+            int batch = draws - d < draw_jobs ? draws - d : draw_jobs;
+            for (int b = 0; b < batch; b++) {
+                int32_t *bup = dup + (size_t)b * mterms, *bdn = ddn + (size_t)b * mterms;
+                memcpy(dw + (size_t)b * nsolve, pw, (size_t)nsolve * sizeof(int32_t));
+                for (int64_t i = 0; i < mterms; i++) {
+                    double mul = 0.25 + 0.75 * rng_exp(&rng);
+                    bup[i] = (int32_t)fmin(1000000.0, fmax(1.0, lrint(tup[i] * mul)));
+                    bdn[i] = (int32_t)fmin(1000000.0, fmax(1.0, lrint(tdn[i] * mul)));
+                }
+            }
+            if (batch == 1)
+                draw_worker(&draw, 0);
+            else
+                each_block((size_t)batch, &draw, draw_worker);
+            if (draw.failed) {
+                fprintf(stderr, "trace: winding draw failed\n");
+                return 1;
+            }
+            for (int b = 0; b < batch; b++) {
+                const int32_t *bw = dw + (size_t)b * nsolve;
+                for (int64_t i = 0; i < mterms; i++)
+                    votes[i] += (bw[tq[i]] - bw[tp[i]] == tk[i]);
             }
         }
-        if (batch == 1)
-            draw_worker(&draw, 0);
-        else
-            each_block((size_t)batch, &draw, draw_worker);
-        for (int b = 0; b < batch; b++) {
-            const int32_t *bw = dw + (size_t)b * nsolve;
-            for (int64_t i = 0; i < mterms; i++)
-                votes[i] += (bw[tq[i]] - bw[tp[i]] == tk[i]);
-        }
+        free(dup);
+        free(ddn);
+        free(dw);
     }
-    free(dup);
-    free(ddn);
-    free(dw);
     stage_done("draws");
 
     MergeCand *mcands = malloc((size_t)(mterms ? mterms : 1) * sizeof(*mcands));
@@ -4204,63 +3962,26 @@ int main(int argc, char **argv) {
     }
 
     int32_t *uf = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    int32_t *c_head = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    int32_t *c_tail = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    int32_t *c_next = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    int32_t *c_len = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    int32_t *c_surf = malloc((size_t)(npatches ? npatches : 1) * sizeof(int32_t));
-    for (int32_t i = 0; i < npatches; i++) {
-        uf[i] = i;
-        c_head[i] = i;
-        c_tail[i] = i;
-        c_next[i] = -1;
-        c_len[i] = 1;
-        c_surf[i] = patch_size[i];
-    }
+    size_t group_capacity = (size_t)(npatches ? npatches : 1);
+    HxPatchMerges merge = {.group = malloc(group_capacity * sizeof(HxPatchGroup)),
+        .next = malloc(group_capacity * sizeof(int32_t)),
+        .parent = uf,
+        .sizes = patch_size,
+        .offset = mutex_off,
+        .to = mutex_to};
+    if (!merge.group || !merge.next || !uf)
+        return 1;
+    hx_patch_index(&merge, npatches, pw, patch_theta, curl);
     int64_t merges_ok = 0, mutex_blocked = 0;
     for (int64_t i = 0; i < ncand; i++) {
         int32_t ra = uf_find(uf, mcands[i].p);
         int32_t rb = uf_find(uf, mcands[i].q);
         if (ra == rb)
             continue;
-        if (c_len[ra] < c_len[rb]) {
-            int32_t sw = ra;
-            ra = rb;
-            rb = sw;
-        }
-        int32_t min_s = c_surf[ra] < c_surf[rb] ? c_surf[ra] : c_surf[rb];
-        int32_t max_p = min_s >= 250 ? 4 : (min_s >= 80 ? 2 : 1);
-        int32_t max_s = (int32_t)(0.015 * (double)min_s);
-        int32_t conf_p = 0, conf_s = 0;
-        int conflict = 0;
-        for (int32_t p = c_head[rb]; p >= 0; p = c_next[p]) {
-            int hit_p = 0;
-            for (int64_t m = mutex_off[p]; m < mutex_off[p + 1]; m++) {
-                int32_t q = mutex_to[m];
-                if (uf_find(uf, q) == ra &&
-                    pw[q] - pw[p] == curl * seam_turns(patch_theta[p], patch_theta[q])) {
-                    hit_p = 1;
-                    break;
-                }
-            }
-            if (hit_p) {
-                conf_p++;
-                conf_s += patch_size[p];
-                if (conf_p >= max_p && conf_s > max_s) {
-                    conflict = 1;
-                    break;
-                }
-            }
-        }
-        if (conflict) {
+        if (!hx_patch_merge(&merge, ra, rb)) {
             mutex_blocked++;
             continue;
         }
-        uf[rb] = ra;
-        c_next[c_tail[ra]] = c_head[rb];
-        c_tail[ra] = c_tail[rb];
-        c_len[ra] += c_len[rb];
-        c_surf[ra] += c_surf[rb];
         merges_ok++;
     }
     free(mcands);
@@ -4300,40 +4021,37 @@ int main(int argc, char **argv) {
             root_sz[patch_root[surfels[i].patch]]++;
         int64_t slcap = nsurf / 4 + 16384, slcnt = 0;
         StitchLink *slinks = malloc((size_t)slcap * sizeof(*slinks));
-        StitchRayJob sj = {.surfels = surfels,
-            .edges = edges,
-            .adj_off = adj_off,
-            .adj_eid = adj_eid,
-            .adj_to = adj_to,
-            .cell_first = cell_first,
-            .patch_root = patch_root,
+        HxStitchSweep sweep = {.patch_root = patch_root,
             .patch_wc = patch_wc,
             .root_sz = root_sz,
-            .bu8 = bu8,
-            .pi8 = pi8,
-            .vox = vox,
-            .nsurf = nsurf,
-            .X = X,
-            .Y = Y,
-            .Z = Z,
-            .GX = GX,
-            .GY = GY,
-            .GZ = GZ,
-            .stride = stride,
-            .curl = curl,
+            .patches = npatches,
             .cur_min_root = cur_min_root,
             .cur_reach = cur_reach,
             .cur_min_ca = cur_min_ca,
             .cur_max_dn_arc = cur_max_dn_arc,
-            .cur_max_dn_uv = cur_max_dn_uv,
-            .slinks_ptr = &slinks,
-            .slcnt_ptr = &slcnt,
-            .slcap_ptr = &slcap};
-        memcpy(sj.box, box, sizeof(box));
-        pthread_mutex_init(&sj.mu, NULL);
-        size_t nblk = (size_t)((nsurf + 32767) / 32768);
-        each_block(nblk, &sj, stitch_ray_worker);
-        pthread_mutex_destroy(&sj.mu);
+            .cur_max_dn_uv = cur_max_dn_uv};
+        if (ray_device) {
+            free(slinks);
+            slinks = NULL;
+            int32_t *wind = malloc((size_t)nsurf * sizeof(*wind));
+            if (!wind)
+                return 1;
+            for (int u = 0; u < nsurf; u++)
+                wind[u] = surfels[u].winding;
+            int failed = ray_backend->stitch(ray_device, &sweep, wind, &slinks, &slcnt);
+            free(wind);
+            if (failed)
+                return 1;
+        } else {
+            StitchRayJob sj = {.grid = &ray_grid,
+                .sweep = &sweep,
+                .slinks_ptr = &slinks,
+                .slcnt_ptr = &slcnt,
+                .slcap_ptr = &slcap};
+            pthread_mutex_init(&sj.mu, NULL);
+            each_block((size_t)((nsurf + 32767) / 32768), &sj, stitch_ray_worker);
+            pthread_mutex_destroy(&sj.mu);
+        }
         stage_done(st_stage == 0 ? "stitch_rays_1" : "stitch_rays_2");
         free(patch_root);
         free(patch_wc);
@@ -4368,44 +4086,10 @@ int main(int argc, char **argv) {
             int32_t rb = uf_find(uf, groups[gi].cb);
             if (ra == rb)
                 continue;
-            if (c_len[ra] < c_len[rb]) {
-                int32_t sw = ra;
-                ra = rb;
-                rb = sw;
-            }
-            int32_t min_s = c_surf[ra] < c_surf[rb] ? c_surf[ra] : c_surf[rb];
-            int32_t max_p = min_s >= 250 ? 4 : (min_s >= 80 ? 2 : 1);
-            int32_t max_s = (int32_t)(0.015 * (double)min_s);
-            int32_t conf_p = 0, conf_s = 0;
-            int conflict = 0;
-            for (int32_t p = c_head[rb]; p >= 0; p = c_next[p]) {
-                int hit_p = 0;
-                for (int64_t m = mutex_off[p]; m < mutex_off[p + 1]; m++) {
-                    int32_t q = mutex_to[m];
-                    if (uf_find(uf, q) == ra &&
-                        pw[q] - pw[p] == curl * seam_turns(patch_theta[p], patch_theta[q])) {
-                        hit_p = 1;
-                        break;
-                    }
-                }
-                if (hit_p) {
-                    conf_p++;
-                    conf_s += patch_size[p];
-                    if (conf_p >= max_p && conf_s > max_s) {
-                        conflict = 1;
-                        break;
-                    }
-                }
-            }
-            if (conflict) {
+            if (!hx_patch_merge(&merge, ra, rb)) {
                 stage_blocked++;
                 continue;
             }
-            uf[rb] = ra;
-            c_next[c_tail[ra]] = c_head[rb];
-            c_tail[ra] = c_tail[rb];
-            c_len[ra] += c_len[rb];
-            c_surf[ra] += c_surf[rb];
             stage_merges++;
             int64_t take = groups[gi].count < 32 ? groups[gi].count : 32;
             int64_t step_i = groups[gi].count / take;
@@ -4434,11 +4118,8 @@ int main(int argc, char **argv) {
     for (int32_t i = 0; i < npatches; i++)
         patch_wcomp[i] = uf_find(wuf, i);
     free(wuf);
-    free(c_head);
-    free(c_tail);
-    free(c_next);
-    free(c_len);
-    free(c_surf);
+    free(merge.group);
+    free(merge.next);
     free(mutex_off);
     free(mutex_to);
 
@@ -4476,129 +4157,151 @@ int main(int argc, char **argv) {
         (long long)merges_ok, (long long)mutex_blocked, kept_pieces, min_nodes, clock_sec() - t0);
     fflush(stdout);
 
+    if (ray_device)
+        ray_backend->close(ray_device);
     int32_t *surfel_piece = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(int32_t));
     memset(surfel_piece, -1, (size_t)(nsurf ? nsurf : 1) * sizeof(int32_t));
     for (int32_t k = 0; k < kept_pieces; k++)
         for (int32_t j = 0; j < pspecs[k].count; j++)
             surfel_piece[pspecs[k].members[j]] = k;
 
-    SheetNode *snodes = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(*snodes));
-    for (int64_t i = 0; i < nsurf; i++) {
-        snodes[i] = (SheetNode){.x = surfels[i].x,
-            .y = surfels[i].y,
-            .z = surfels[i].z,
-            .nx = (int8_t)lrintf(surfels[i].nx * 127.0f),
-            .ny = (int8_t)lrintf(surfels[i].ny * 127.0f),
-            .nz = (int8_t)lrintf(surfels[i].nz * 127.0f),
-            .prominence = (uint8_t)fminf(255.0f, surfels[i].score * 255.0f),
-            .width = 8,
-            .coherence = 255};
-    }
+    SheetNode *snodes = NULL;
+    int64_t *pfirst = NULL;
+    int32_t *porder = NULL;
+    int64_t *efirst = NULL;
+    int32_t *pea = NULL;
+    int32_t *peb = NULL;
+    int32_t *local_map = NULL;
+    int8_t *flat_sign = NULL;
+    float *flat_u = NULL;
+    float *flat_v = NULL;
+    if (!skip_emit && kept_pieces) {
+        snodes = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(*snodes));
+        for (int64_t i = 0; i < nsurf; i++) {
+            snodes[i] = (SheetNode){.x = surfels[i].x,
+                .y = surfels[i].y,
+                .z = surfels[i].z,
+                .nx = (int8_t)lrintf(surfels[i].nx * 127.0f),
+                .ny = (int8_t)lrintf(surfels[i].ny * 127.0f),
+                .nz = (int8_t)lrintf(surfels[i].nz * 127.0f),
+                .prominence = (uint8_t)fminf(255.0f, surfels[i].score * 255.0f),
+                .width = 8,
+                .coherence = 255};
+        }
 
-    int64_t *pfirst = calloc((size_t)kept_pieces + 1, sizeof(int64_t));
-    for (int32_t k = 0; k < kept_pieces; k++)
-        pfirst[k + 1] = pfirst[k] + pspecs[k].count;
-    int32_t *porder =
-        malloc((size_t)(pfirst[kept_pieces] ? pfirst[kept_pieces] : 1) * sizeof(int32_t));
-    for (int32_t k = 0; k < kept_pieces; k++)
-        memcpy(porder + pfirst[k], pspecs[k].members, (size_t)pspecs[k].count * sizeof(int32_t));
+        pfirst = calloc((size_t)kept_pieces + 1, sizeof(int64_t));
+        for (int32_t k = 0; k < kept_pieces; k++)
+            pfirst[k + 1] = pfirst[k] + pspecs[k].count;
+        porder = malloc((size_t)(pfirst[kept_pieces] ? pfirst[kept_pieces] : 1) * sizeof(int32_t));
+        for (int32_t k = 0; k < kept_pieces; k++)
+            memcpy(
+                porder + pfirst[k], pspecs[k].members, (size_t)pspecs[k].count * sizeof(int32_t));
 
-    int64_t *efirst = calloc((size_t)kept_pieces + 1, sizeof(int64_t));
-    for (int64_t e = 0; e < nedges; e++) {
-        if (edges[e].cut)
-            continue;
-        int32_t ka = surfel_piece[edges[e].a], kb = surfel_piece[edges[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st = curl * seam_turns(surfels[edges[e].a].theta, surfels[edges[e].b].theta);
-            if (surfels[edges[e].b].winding - surfels[edges[e].a].winding == st)
-                efirst[ka + 1]++;
-        }
-    }
-    for (int64_t e = 0; e < bcnt; e++) {
-        int32_t ka = surfel_piece[bridges[e].a], kb = surfel_piece[bridges[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st =
-                curl * seam_turns(surfels[bridges[e].a].theta, surfels[bridges[e].b].theta);
-            if (surfels[bridges[e].b].winding - surfels[bridges[e].a].winding == st)
-                efirst[ka + 1]++;
-        }
-    }
-    for (int64_t e = 0; e < scnt; e++) {
-        int32_t ka = surfel_piece[stitches[e].a], kb = surfel_piece[stitches[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st =
-                curl * seam_turns(surfels[stitches[e].a].theta, surfels[stitches[e].b].theta);
-            if (surfels[stitches[e].b].winding - surfels[stitches[e].a].winding == st)
-                efirst[ka + 1]++;
-        }
-    }
-    for (int32_t k = 0; k < kept_pieces; k++)
-        efirst[k + 1] += efirst[k];
-    int64_t tot_pe = efirst[kept_pieces];
-    int32_t *pea = malloc((size_t)(tot_pe ? tot_pe : 1) * sizeof(int32_t));
-    int32_t *peb = malloc((size_t)(tot_pe ? tot_pe : 1) * sizeof(int32_t));
-    int64_t *ecur = malloc((size_t)(kept_pieces + 1) * sizeof(int64_t));
-    memcpy(ecur, efirst, (size_t)(kept_pieces + 1) * sizeof(int64_t));
-    for (int64_t e = 0; e < nedges; e++) {
-        if (edges[e].cut)
-            continue;
-        int32_t ka = surfel_piece[edges[e].a], kb = surfel_piece[edges[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st = curl * seam_turns(surfels[edges[e].a].theta, surfels[edges[e].b].theta);
-            if (surfels[edges[e].b].winding - surfels[edges[e].a].winding == st) {
-                pea[ecur[ka]] = edges[e].a;
-                peb[ecur[ka]++] = edges[e].b;
+        efirst = calloc((size_t)kept_pieces + 1, sizeof(int64_t));
+        for (int64_t e = 0; e < nedges; e++) {
+            if (edges[e].cut)
+                continue;
+            int32_t ka = surfel_piece[edges[e].a], kb = surfel_piece[edges[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[edges[e].a].theta, surfels[edges[e].b].theta);
+                if (surfels[edges[e].b].winding - surfels[edges[e].a].winding == st)
+                    efirst[ka + 1]++;
             }
         }
-    }
-    for (int64_t e = 0; e < bcnt; e++) {
-        int32_t ka = surfel_piece[bridges[e].a], kb = surfel_piece[bridges[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st =
-                curl * seam_turns(surfels[bridges[e].a].theta, surfels[bridges[e].b].theta);
-            if (surfels[bridges[e].b].winding - surfels[bridges[e].a].winding == st) {
-                pea[ecur[ka]] = bridges[e].a;
-                peb[ecur[ka]++] = bridges[e].b;
+        for (int64_t e = 0; e < bcnt; e++) {
+            int32_t ka = surfel_piece[bridges[e].a], kb = surfel_piece[bridges[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[bridges[e].a].theta, surfels[bridges[e].b].theta);
+                if (surfels[bridges[e].b].winding - surfels[bridges[e].a].winding == st)
+                    efirst[ka + 1]++;
             }
         }
-    }
-    for (int64_t e = 0; e < scnt; e++) {
-        int32_t ka = surfel_piece[stitches[e].a], kb = surfel_piece[stitches[e].b];
-        if (ka >= 0 && ka == kb) {
-            int32_t st =
-                curl * seam_turns(surfels[stitches[e].a].theta, surfels[stitches[e].b].theta);
-            if (surfels[stitches[e].b].winding - surfels[stitches[e].a].winding == st) {
-                pea[ecur[ka]] = stitches[e].a;
-                peb[ecur[ka]++] = stitches[e].b;
+        for (int64_t e = 0; e < scnt; e++) {
+            int32_t ka = surfel_piece[stitches[e].a], kb = surfel_piece[stitches[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[stitches[e].a].theta, surfels[stitches[e].b].theta);
+                if (surfels[stitches[e].b].winding - surfels[stitches[e].a].winding == st)
+                    efirst[ka + 1]++;
             }
         }
-    }
-    free(ecur);
+        for (int32_t k = 0; k < kept_pieces; k++)
+            efirst[k + 1] += efirst[k];
+        int64_t tot_pe = efirst[kept_pieces];
+        pea = malloc((size_t)(tot_pe ? tot_pe : 1) * sizeof(int32_t));
+        peb = malloc((size_t)(tot_pe ? tot_pe : 1) * sizeof(int32_t));
+        int64_t *ecur = malloc((size_t)(kept_pieces + 1) * sizeof(int64_t));
+        memcpy(ecur, efirst, (size_t)(kept_pieces + 1) * sizeof(int64_t));
+        for (int64_t e = 0; e < nedges; e++) {
+            if (edges[e].cut)
+                continue;
+            int32_t ka = surfel_piece[edges[e].a], kb = surfel_piece[edges[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[edges[e].a].theta, surfels[edges[e].b].theta);
+                if (surfels[edges[e].b].winding - surfels[edges[e].a].winding == st) {
+                    pea[ecur[ka]] = edges[e].a;
+                    peb[ecur[ka]++] = edges[e].b;
+                }
+            }
+        }
+        for (int64_t e = 0; e < bcnt; e++) {
+            int32_t ka = surfel_piece[bridges[e].a], kb = surfel_piece[bridges[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[bridges[e].a].theta, surfels[bridges[e].b].theta);
+                if (surfels[bridges[e].b].winding - surfels[bridges[e].a].winding == st) {
+                    pea[ecur[ka]] = bridges[e].a;
+                    peb[ecur[ka]++] = bridges[e].b;
+                }
+            }
+        }
+        for (int64_t e = 0; e < scnt; e++) {
+            int32_t ka = surfel_piece[stitches[e].a], kb = surfel_piece[stitches[e].b];
+            if (ka >= 0 && ka == kb) {
+                int32_t st =
+                    curl * seam_turns(surfels[stitches[e].a].theta, surfels[stitches[e].b].theta);
+                if (surfels[stitches[e].b].winding - surfels[stitches[e].a].winding == st) {
+                    pea[ecur[ka]] = stitches[e].a;
+                    peb[ecur[ka]++] = stitches[e].b;
+                }
+            }
+        }
+        free(ecur);
 
-    int32_t *local_map = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(int32_t));
-    int8_t *flat_sign = calloc((size_t)(nsurf ? nsurf : 1), 1);
-    float *flat_u = calloc((size_t)(nsurf ? nsurf : 1), sizeof(float));
-    float *flat_v = calloc((size_t)(nsurf ? nsurf : 1), sizeof(float));
-    if (!skip_emit && kept_pieces > 0) {
-        int32_t flat_threads = online_cpus < 1 ? 1 : (int32_t)online_cpus;
-        hx_level_flatten(snodes, porder, pfirst, kept_pieces, pea, peb, efirst, local_map,
-            flat_sign, flat_u, flat_v, 400, 1e-3, 0.01, flat_threads);
-        printf("trace: initial Poisson UV flatten done (%.2fs)\n", clock_sec() - t0);
-        fflush(stdout);
+        local_map = malloc((size_t)(nsurf ? nsurf : 1) * sizeof(int32_t));
+        flat_sign = calloc((size_t)(nsurf ? nsurf : 1), 1);
+        flat_u = calloc((size_t)(nsurf ? nsurf : 1), sizeof(float));
+        flat_v = calloc((size_t)(nsurf ? nsurf : 1), sizeof(float));
+        {
+            int32_t flat_threads = online_cpus < 1 ? 1 : (int32_t)online_cpus;
+            hx_level_flatten(snodes, porder, pfirst, kept_pieces, pea, peb, efirst, local_map,
+                flat_sign, flat_u, flat_v, 400, 1e-3, 0.01, flat_threads);
+            printf("trace: initial Poisson UV flatten done (%.2fs)\n", clock_sec() - t0);
+            fflush(stdout);
+        }
     }
-
     if (save_graph_dir) {
         make_dirs(save_graph_dir);
         snprintf(pathbuf, sizeof(pathbuf), "%s/surfels.bin", save_graph_dir);
-        FILE *sf = fopen(pathbuf, "wb");
-        if (sf) {
+        char temporary[sizeof(pathbuf) + 32];
+        snprintf(temporary, sizeof(temporary), "%s.%ld.part", pathbuf, (long)getpid());
+        FILE *sf = fopen(temporary, "wb");
+        if (!sf)
+            return 1;
+        {
             for (int64_t i = 0; i < nsurf; i++)
                 surfels[i].patch = patch_wcomp[surfels[i].patch];
             int64_t hdr[2] = {nsurf, (int64_t)kept_pieces};
-            fwrite(hdr, sizeof(int64_t), 2, sf);
-            fwrite(surfels, sizeof(Surfel), (size_t)nsurf, sf);
-            fwrite(surfel_piece, sizeof(int32_t), (size_t)nsurf, sf);
-            fclose(sf);
+            int ok = fwrite(hdr, sizeof(int64_t), 2, sf) == 2 &&
+                fwrite(surfels, sizeof(Surfel), (size_t)nsurf, sf) == (size_t)nsurf &&
+                fwrite(surfel_piece, sizeof(int32_t), (size_t)nsurf, sf) == (size_t)nsurf;
+            if (fclose(sf) || !ok || rename(temporary, pathbuf)) {
+                unlink(temporary);
+                return 1;
+            }
             printf("trace: saved graph %s (%lld surfels, %d pieces) (%.2fs)\n", pathbuf,
                 (long long)nsurf, kept_pieces, clock_sec() - t0);
             fflush(stdout);
@@ -4618,7 +4321,6 @@ int main(int argc, char **argv) {
     free(patch_best);
     free(stitches);
     free(bridges);
-    free(queue);
     free(adj_off);
     free(adj_to);
     free(adj_eid);
@@ -4700,7 +4402,13 @@ int main(int argc, char **argv) {
     json_object_object_add(record, "seconds", json_object_new_double(clock_sec() - t0));
     json_object_object_add(record, "pieces", ec.rec_pieces);
     snprintf(pathbuf, sizeof(pathbuf), "%s/record.json", out_dir);
-    json_object_to_file_ext(pathbuf, record, JSON_C_TO_STRING_PRETTY);
+    char temporary[sizeof(pathbuf) + 32];
+    snprintf(temporary, sizeof(temporary), "%s.%ld.part", pathbuf, (long)getpid());
+    if (json_object_to_file_ext(temporary, record, JSON_C_TO_STRING_PRETTY) ||
+        rename(temporary, pathbuf)) {
+        unlink(temporary);
+        return 1;
+    }
     json_object_put(record);
 
     printf("trace DONE: %d pieces (%.2f cm2 total, %d >=4cm2 totaling %.2f cm2, largest "
@@ -4712,19 +4420,14 @@ int main(int argc, char **argv) {
     if (timings) {
         for (int i = 0; i < stage_count; i++)
             printf("trace timing: %s %.2f\n", stage_log[i].name, stage_log[i].seconds);
-        printf("trace timing: draw_jobs %d\n", draw_jobs);
-#ifdef TRACE_CUDA
+        if (draw_jobs)
+            printf("trace timing: draw_jobs %d\n", draw_jobs);
+#ifdef HX_TRACE_DEVICE
         printf("trace timing: cuda_crest_tiles %lld\n", (long long)cuda_stats.tiles);
+        printf("trace timing: cuda_tile_edges %.2f\n", tile_edge_seconds);
         printf("trace timing: cuda_crest_upload %.2f\n", cuda_stats.upload);
         printf("trace timing: cuda_crest_kernels %.2f\n", cuda_stats.kernels);
         printf("trace timing: cuda_crest_binning %.2f\n", cuda_stats.binning);
-#endif
-#ifdef HERCULEX_CUDA_FLOW
-        printf("trace timing: cuda_flow_graphs %lld\n", (long long)flow_opened);
-        printf("trace timing: cuda_flow_refused %lld\n", (long long)flow_refused);
-        printf("trace timing: cuda_flow_cuts %lld\n", (long long)flow_runs);
-        printf("trace timing: cuda_flow_failed %lld\n", (long long)flow_failed);
-        printf("trace timing: cuda_flow_seconds %.2f\n", (double)flow_micros / 1e6);
 #endif
     }
 
@@ -4748,3 +4451,5 @@ int main(int argc, char **argv) {
     free(axis);
     return 0;
 }
+
+int main(int argc, char **argv) { return hx_trace_run(argc, argv, NULL); }

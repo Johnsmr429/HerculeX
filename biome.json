@@ -7,16 +7,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": [
-      "**/*.js",
-      "**/*.mjs",
-      "**/*.cjs",
-      "**/*.css",
-      "**/*.html",
-      "biome.json",
-      "!ports/scrollfiesta",
-      "!ideas/*/results"
-    ]
+    "includes": ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.css", "**/*.html", "biome.json", "!ports/scrollfiesta"]
   },
   "formatter": {
     "enabled": true,

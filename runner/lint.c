@@ -95,9 +95,9 @@ static int lint_tidy(Arena *a) {
     flags[n++] = "-isysroot";
     flags[n++] = sdk;
     flags[n++] = "-fblocks";
-    flags[n++] = "-Ilevel/level/threads_apple";
+    flags[n++] = "-Iunroll/winding/threads_apple";
 #else
-    flags[n++] = "-Ilevel/level/threads_cuda";
+    flags[n++] = "-Iunroll/winding/threads_cuda";
 #endif
     const char *tidy = lint_tool(a, "clang-tidy");
     char *args[160] = {(char *)tidy, "--quiet", "--header-filter=HerculeX/", "herculex.c", "--"};
@@ -113,10 +113,11 @@ static int lint_tidy(Arena *a) {
 #endif
     args[end] = NULL;
     int failed = lint_exec(args);
-    char *files[] = {"level/pipeline.c", "runner/check.c", "storage/route_database.c",
-        "level/detection/detect_nodes.c", "level/level/umbilicus.c", "level/layout/seams.c",
-        "level/layout/packing.c", "level/layout/axis_fit.c", "viewer/sheet_tiles.c",
-        "viewer/sheet_page.c", "viewer/refresh_viewers.c", "runner/review_check.c"};
+    char *files[] = {"unroll/level_pipeline.c", "runner/check.c", "storage/route_database.c",
+        "unroll/detection/detect_nodes.c", "unroll/winding/umbilicus.c",
+        "unroll/level_layout/seams.c", "unroll/level_layout/packing.c",
+        "unroll/level_layout/axis_fit.c", "viewer/sheet_tiles.c", "viewer/sheet_page.c",
+        "viewer/refresh_viewers.c", "runner/review_check.c"};
     args[5 + n] = NULL;
     for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++) {
         args[3] = files[i];

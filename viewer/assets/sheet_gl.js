@@ -63,6 +63,8 @@
     M.layers = M.layers.filter((L) => L !== under);
     const taught = M.layers.findIndex((L) => L.path.endsWith("taught"));
     const stock = M.layers.findIndex((L) => L.path.endsWith("ink"));
+    const ctPreview = M.layers.length === 1 && M.layers[0].path === "ct-atlas";
+    document.body.classList.toggle("ct-preview", ctPreview);
     const isInk = (L) => L.path.endsWith("taught") || L.path.endsWith("ink");
 
     let layer =
@@ -235,7 +237,7 @@
         el("yellow").textContent = colour ? "Colour" : M.tint === "purple" ? "Purple" : "Yellow";
         el("yellow").setAttribute("aria-pressed", yellow && !heat);
         el("heat").setAttribute("aria-pressed", heat);
-        el("heatkey").hidden = !heat;
+        el("heatkey").hidden = ctPreview || !heat;
         updateLevels();
         el("floor").value = heat ? heatFloor : tintFloor;
         el("scan").value = (heat ? heatScan : tintScan) * 100;
@@ -252,6 +254,9 @@
         } catch (_) {}
     }
     function tinted() {
+        if (ctPreview) {
+            return;
+        }
         if (heat) {
             heat = false;
         } else {
@@ -260,6 +265,9 @@
         look();
     }
     function heated() {
+        if (ctPreview) {
+            return;
+        }
         heat = !heat;
         if (heat) {
             yellow = true;

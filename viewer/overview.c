@@ -122,7 +122,7 @@ int hx_overview_command(int argc, char **argv) {
     for (size_t i = 0; i < site_items(layers); i++) {
         json_object *row = json_object_array_get_idx(layers, i);
         const char *path = site_string(row, "path");
-        if (path && !strcmp(path, "sheet")) {
+        if (path && (!strcmp(path, "sheet") || (!sheet && !strcmp(path, "ct-atlas")))) {
             sheet = row;
         } else if (path && opt.ink && (!strcmp(path, "taught") || (!ink && !strcmp(path, "ink")))) {
             ink = path;
@@ -171,7 +171,7 @@ int hx_overview_command(int argc, char **argv) {
         double x1 = x0 + site_value(box, "w"), y1 = site_value(box, "h");
         need(y0 >= 0 && y0 <= height, "viewer %s has an invalid shelf", argv[0]);
         OverviewCut scan = {0}, read = {0};
-        need(overview_cut(&a, &store, "sheet", level, step, x0, x1, y1, &scan) &&
+        need(overview_cut(&a, &store, site_string(sheet, "path"), level, step, x0, x1, y1, &scan) &&
                 (!ink || overview_cut(&a, &store, ink, level, step, x0, x1, y1, &read)),
             "could not decode a shelf tile");
         int start = -1, end = -1, row0 = (int)y0;

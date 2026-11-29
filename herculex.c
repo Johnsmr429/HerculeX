@@ -2,9 +2,9 @@
 #include "storage/storage.h"
 #include "scans/scans.h"
 #include "sampling/sampling.h"
-#include "level/detection/detection.h"
-#include "level/level/level.h"
-#include "level/layout/layout.h"
+#include "unroll/detection/detection.h"
+#include "unroll/winding/level.h"
+#include "unroll/level_layout/layout.h"
 #include "ink/ink.h"
 #if __has_include("synthetic/three_d/spec.c")
 #define HX_LOCAL_SYNTHETIC 1
@@ -168,10 +168,19 @@ Command commands[] = {
     {"runner.native_ports", port_command, ""},
     {"runner.check", check_command, ""},
     {"runner.lint", lint_command, ""},
+    {"runner.build_stage", runner_build_stage, ""},
     {"runner.keep_faces", keep_faces_command, ""},
 #ifdef HX_LOCAL_DATA_AUDIT
     {"data.catalog.catalog", data_audit_command, ""},
 #endif
+    {"unroll.level_pipeline", hx_pipeline_main, 0},
+    {"unroll.level_schedule", hx_unwrap_main, 0},
+    {"unroll.detection.detect_nodes", hx_detection_main, 0},
+    {"unroll.winding.run_levels", hx_levels_main, 0},
+    {"unroll.winding.umbilicus", hx_umbilicus_main, 0},
+    {"unroll.level_layout.seams", hx_seams_main, 0},
+    {"unroll.level_layout.mosaic_layout", hx_layout_rows_main, 0},
+    {"unroll.winding.scroll_layout", hx_layout_framed_main, 0},
     {"level.pipeline", hx_pipeline_main, 0},
     {"runner.sheet_stage", hx_sheet_main, 0},
     {"level.unwrap", hx_unwrap_main, 0},

@@ -139,6 +139,31 @@ void runner_unit_end(RunnerUnit *u, int publish) {
     u->fd = -1;
 }
 
+int runner_build_stage(int argc, char **argv) {
+    need(argc >= 3, "usage: ./run.sh runner.build_stage FOLDER COMMAND [ARGS] OUTPUT_FLAG");
+    RunnerUnit unit;
+    runner_unit_begin(&unit, argv[0], 1);
+    char *command[argc + 1];
+    memcpy(command, argv + 1, (size_t)(argc - 1) * sizeof(*argv));
+    command[argc - 1] = unit.part;
+    command[argc] = NULL;
+    pid_t pid;
+    int error = posix_spawnp(&pid, command[0], NULL, NULL, command, environ), status = 1;
+    if (error) {
+        fprintf(stderr, "%s: %s\n", command[0], strerror(error));
+    } else {
+        pid_t done;
+        do {
+            done = waitpid(pid, &status, 0);
+        } while (done < 0 && errno == EINTR);
+        status = done == pid && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    }
+    if (status)
+        remove_tree(unit.part);
+    runner_unit_end(&unit, status == 0);
+    return status;
+}
+
 void runner_finish(const char *folder, json_object *record) {
     char path[PATH_MAX], temp[PATH_MAX];
     int n = snprintf(path, sizeof(path), "%s/record.json", folder);

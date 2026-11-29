@@ -13,7 +13,7 @@ typedef struct {
 } Card;
 
 static const char *card_layer(json_object *layers, json_object **selected) {
-    const char *names[] = {"layer0", "taught-scan", "sheet"};
+    const char *names[] = {"layer0", "taught-scan", "sheet", "ct-atlas"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
         for (size_t j = 0; j < json_object_array_length(layers); j++) {
             json_object *layer = json_object_array_get_idx(layers, j);

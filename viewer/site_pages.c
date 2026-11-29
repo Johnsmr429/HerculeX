@@ -259,6 +259,12 @@ static json_object *site_catalogue(
             if (!best) {
                 best = row;
             }
+            const char *id = row->scan ? strstr(card->page, row->scan) : NULL;
+            if (id && id > card->page && id[-1] == '-' &&
+                (id[strlen(row->scan)] == '-' || !id[strlen(row->scan)])) {
+                best = row;
+                break;
+            }
             size_t length = row->page ? strlen(row->page) : 0;
             if (length > longest && !strncmp(card->page, row->page, length) &&
                 (!card->page[length] || card->page[length] == '-')) {
@@ -444,11 +450,11 @@ static int site_card_image(Arena *a, const char *folder) {
     if (directory >= 0) {
         close(directory);
     }
-    const char *names[] = {"layer0", "taught-scan", "sheet"};
+    const char *names[] = {"layer0", "taught-scan", "sheet", "ct-atlas"};
     json_object *layers = json_object_from_file(fmt(a, "%s/layers.json", folder));
     double mm = 0;
     const char *name = NULL;
-    for (size_t i = 0; opened == 1 && !name && i < 3; i++) {
+    for (size_t i = 0; opened == 1 && !name && i < sizeof(names) / sizeof(*names); i++) {
         for (size_t j = 0; j < site_items(layers); j++) {
             json_object *row = json_object_array_get_idx(layers, j);
             const char *path = site_string(row, "path");
@@ -621,6 +627,7 @@ static void site_lane_digest(Arena *a, const Model *m, int lane, char *out) {
         for (int k = 0; k < 4; k++) {
             ink_hash_file(c, fmt(a, "%s/%s", HOME, sources[k]));
         }
+        hash_sampling(a, c, lane == 1 && texture_requested());
         u8 d[32];
         need(EVP_DigestUpdate(c, SAMPLING, strlen(SAMPLING)) && EVP_DigestFinal_ex(c, d, NULL),
             "cannot finish ink model hash");

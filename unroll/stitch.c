@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "parallel_blocks.h"
-#include "stitch_cuda.h"
+#include "stitch_backend.h"
 
 #include <errno.h>
 #include <float.h>
@@ -45,17 +45,7 @@ void hx_centre_at(const HxAxisKnot *knots, int64_t count, double z, double *x, d
 int64_t hx_level_minimize(int64_t count, int64_t terms, const int32_t *p, const int32_t *q,
     const int32_t *k, const int32_t *up, const int32_t *down, int32_t *x, int32_t first_step,
     int64_t *log);
-#ifdef HERCULEX_CUDA_FLOW
-typedef struct {
-    void *(*open)(int32_t, int32_t, const int32_t *, const void *);
-    int64_t (*run)(void *, int32_t *, int64_t *);
-    void (*close)(void *);
-} HxDeviceFlow;
-void hx_level_device(HxDeviceFlow *api);
-void *hx_flow_open(int32_t, int32_t, const int32_t *, const void *);
-int64_t hx_flow_run(void *, int32_t *, int64_t *);
-void hx_flow_close(void *);
-#endif
+#include "winding/level_device.h"
 void hx_level_flatten(const SheetNode *nodes, const int32_t *order, const int64_t *piece_first,
     int32_t pieces, const int32_t *ea, const int32_t *eb, const int64_t *edge_first, int32_t *local,
     int8_t *sign, float *u, float *v, int32_t steps, double tolerance, double held,
@@ -906,18 +896,21 @@ static SeamPair *seam_raw(const UnitData *ua, const UnitData *ub, double ov_lo, 
     return raw;
 }
 
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
 static int64_t g_ties, g_fell;
+static int g_require_device;
 
-static SeamPair *seam_raw_cuda(StitchCuda *gpu, int k, const UnitData *ua, const UnitData *ub,
+static SeamPair *seam_raw_cuda(HxStitchDevice *gpu, int k, const UnitData *ua, const UnitData *ub,
     double ov_lo, double ov_hi, double seam_dist, double seam_dn, const int32_t *wl,
     int64_t *count) {
     StitchSeamHit *hits = NULL;
-    if (stitch_cuda_unit(gpu, k, (const StitchSurfel *)ua->surfels, ua->piece, ua->nsurf) ||
-        stitch_cuda_unit(gpu, k + 1, (const StitchSurfel *)ub->surfels, ub->piece, ub->nsurf))
+    if (hx_stitch_backend()->unit(
+            gpu, k, (const StitchSurfel *)ua->surfels, ua->piece, ua->nsurf) ||
+        hx_stitch_backend()->unit(
+            gpu, k + 1, (const StitchSurfel *)ub->surfels, ub->piece, ub->nsurf))
         return NULL;
-    int64_t found =
-        stitch_cuda_seam(gpu, k, k + 1, ov_lo, ov_hi, (float)seam_dist, (float)seam_dn, &hits);
+    int64_t found = hx_stitch_backend()->seam(
+        gpu, k, k + 1, ov_lo, ov_hi, (float)seam_dist, (float)seam_dn, &hits);
     if (found < 0)
         return NULL;
     SeamPair *raw = malloc((size_t)(found ? found : 1) * sizeof(SeamPair));
@@ -1095,13 +1088,13 @@ static NbrVote *ray_raw(
     return v;
 }
 
-#ifdef STITCH_CUDA
-static NbrVote *ray_raw_cuda(StitchCuda *gpu, int k, const UnitData *u, const int32_t *wl,
+#ifdef HX_STITCH_DEVICE
+static NbrVote *ray_raw_cuda(HxStitchDevice *gpu, int k, const UnitData *u, const int32_t *wl,
     int sample_every, double max_hit, int64_t *count) {
     StitchRayHit *hits = NULL;
-    if (stitch_cuda_unit(gpu, k, (const StitchSurfel *)u->surfels, u->piece, u->nsurf))
+    if (hx_stitch_backend()->unit(gpu, k, (const StitchSurfel *)u->surfels, u->piece, u->nsurf))
         return NULL;
-    int64_t found = stitch_cuda_rays(gpu, k, sample_every, max_hit, &hits);
+    int64_t found = hx_stitch_backend()->rays(gpu, k, sample_every, max_hit, &hits);
     if (found < 0)
         return NULL;
     NbrVote *v = malloc((size_t)(found ? found : 1) * sizeof(NbrVote));
@@ -1125,16 +1118,18 @@ static NbrVote *ray_raw_cuda(StitchCuda *gpu, int k, const UnitData *u, const in
 }
 #endif
 
-static int64_t radial_votes(StitchCuda *gpu, int unit, UnitData *u, const int32_t *wl,
+static int64_t radial_votes(HxStitchDevice *gpu, int unit, UnitData *u, const int32_t *wl,
     int sample_every, double max_hit, NbrVote **out) {
     *out = NULL;
     if (load_unit_surfels(u))
         return -1;
     int64_t since = tick(), cnt = 0;
     NbrVote *v = NULL;
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
     if (gpu) {
         v = ray_raw_cuda(gpu, unit, u, wl, sample_every, max_hit, &cnt);
+        if (!v && g_require_device)
+            return -1;
         g_fell += !v;
     }
 #endif
@@ -2144,7 +2139,7 @@ static void batch_emit_worker(void *ctx, size_t bi) {
     emit_global_sheet(j->ec, j->b_buf[bi], j->b_len[bi], j->sh_w[s], j->sh_units[s], 2);
 }
 
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
 enum { PIECE_NEW, PIECE_MADE, PIECE_FOLDED };
 
 typedef struct {
@@ -2420,7 +2415,7 @@ static void cuda_flatten(void *ctx, size_t k) {
     free(eb);
 }
 
-static int rows_fetch(CudaBatch *b, StitchCuda *gpu, CudaPiece **list, int64_t count) {
+static int rows_fetch(CudaBatch *b, HxStitchDevice *gpu, CudaPiece **list, int64_t count) {
     int64_t total = 0;
     b->row_at = malloc((size_t)count * sizeof(int64_t));
     for (int64_t k = 0; k < count; k++) {
@@ -2433,7 +2428,7 @@ static int rows_fetch(CudaBatch *b, StitchCuda *gpu, CudaPiece **list, int64_t c
     for (int64_t k = 0; k < count; k++)
         for (int32_t i = 0; i < list[k]->count; i++)
             nodes[b->row_at[k] + i] = (int32_t)(b->first[list[k]->sheet] + list[k]->members[i]);
-    int failed = stitch_cuda_emit_rows(gpu, nodes, total, b->row_first, &b->row_to);
+    int failed = hx_stitch_backend()->emit_rows(gpu, nodes, total, b->row_first, &b->row_to);
     free(nodes);
     b->round = list;
     return failed;
@@ -2474,7 +2469,7 @@ static void writer_wait(void) {
 }
 
 static int cuda_round(
-    CudaBatch *b, StitchCuda *gpu, PieceList *round, PieceList *all, int *splits, int *drops) {
+    CudaBatch *b, HxStitchDevice *gpu, PieceList *round, PieceList *all, int *splits, int *drops) {
     const GlobalEmitCtx *ec = b->ec;
     int64_t pieces = round->count, slots = 0, since = tick();
     qsort(round->list, (size_t)pieces, sizeof(CudaPiece *), size_cmp);
@@ -2501,7 +2496,7 @@ static int cuda_round(
             each_block((size_t)pieces, b, cuda_flatten);
         rows_drop(b);
     } else if (!failed) {
-        failed = stitch_cuda_emit_flatten(
+        failed = hx_stitch_backend()->emit_flatten(
             gpu, slot_node, slots, piece_first, (int32_t)pieces, 600, 1e-3, 0.01, b->u, b->v);
     }
     free(slot_node);
@@ -2546,8 +2541,8 @@ static int cuda_round(
     return failed;
 }
 
-static int emit_batch_cuda(GlobalEmitCtx *ec, StitchCuda *gpu, Surfel **b_buf, const int32_t *b_len,
-    int32_t bn, const SheetOrder *sord, const int32_t *sh_units) {
+static int emit_batch_cuda(GlobalEmitCtx *ec, HxStitchDevice *gpu, Surfel **b_buf,
+    const int32_t *b_len, int32_t bn, const SheetOrder *sord, const int32_t *sh_units) {
     CudaBatch b = {.ec = ec};
     int64_t nodes = 0, npairs = 0, narcs = 0, since = tick();
     b.pts = malloc((size_t)bn * sizeof(Surfel *));
@@ -2570,9 +2565,9 @@ static int emit_batch_cuda(GlobalEmitCtx *ec, StitchCuda *gpu, Surfel **b_buf, c
         b.order = malloc((size_t)nodes * sizeof(int32_t));
         b.label = malloc((size_t)nodes * sizeof(int32_t));
         each_block((size_t)b.sheets, &b, cuda_order);
-        failed =
-            stitch_cuda_emit_open(gpu, nodes, b.sheets, b.first, (const StitchSurfel *const *)b.pts,
-                b.order, ec->stride, ec->curl, g_bridge, ec->phi_gate, b.label, &b.pairs, &npairs);
+        failed = hx_stitch_backend()->emit_open(gpu, nodes, b.sheets, b.first,
+            (const StitchSurfel *const *)b.pts, b.order, ec->stride, ec->curl, g_bridge,
+            ec->phi_gate, b.label, &b.pairs, &npairs);
     }
     if (b.sheets && !failed) {
         b.pair_first = malloc((size_t)(b.sheets + 1) * sizeof(int64_t));
@@ -2604,13 +2599,13 @@ static int emit_batch_cuda(GlobalEmitCtx *ec, StitchCuda *gpu, Surfel **b_buf, c
         }
         free(b.made);
         free(b.arcs);
-        failed = stitch_cuda_emit_bridges(gpu, from, to, narcs);
+        failed = hx_stitch_backend()->emit_bridges(gpu, from, to, narcs);
         free(from);
         free(to);
         lap(T_EDGES, since);
         while (round.count && !failed)
             failed = cuda_round(&b, gpu, &round, &all, &splits, &drops);
-        stitch_cuda_emit_close(gpu);
+        hx_stitch_backend()->emit_close(gpu);
     }
     for (int64_t k = 0; k < round.count; k++)
         list_add(&all, round.list[k]);
@@ -2780,7 +2775,7 @@ static int usage(void) {
           "cells (default 4800)\n"
           "  --batch-surfels N         surfels per emit batch (default 40000000)\n"
           "Environment\n"
-          "  STITCH_CUDA=0 (CPU lane)  STITCH_FLATTEN=gpu  STITCH_TIMES=1  STITCH_CHECK=DIR\n",
+          "  STITCH_GPU=0 (CPU lane)  STITCH_FLATTEN=gpu  STITCH_TIMES=1  STITCH_CHECK=DIR\n",
         stderr);
     return 2;
 }
@@ -2794,6 +2789,9 @@ int main(int argc, char **argv) {
     double voxel_um = 9.362, phi_gate = 1.0, seam_dist = 4.5, seam_dn = 2.2, refine_div = 0.0;
     double nbr_weight = 0.0;
     int64_t batch_surfels = 40000000;
+#ifdef HX_STITCH_DEVICE
+    batch_surfels = hx_stitch_backend()->batch_surfels;
+#endif
     const char *axis_path = NULL, *mask_path = NULL, *mask_dims = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--unit") && i + 1 < argc) {
@@ -2884,11 +2882,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     double t0 = clock_sec();
-#ifdef HERCULEX_CUDA_FLOW
-    HxDeviceFlow df = {hx_flow_open, hx_flow_run, hx_flow_close};
-    hx_level_device(&df);
-#endif
-    StitchCuda *gpu = NULL;
+
+    HxStitchDevice *gpu = NULL;
     const char *check_path = getenv("STITCH_CHECK");
     if (check_path) {
         char name[4096];
@@ -2897,18 +2892,27 @@ int main(int argc, char **argv) {
         snprintf(name, sizeof(name), "%s.uv", check_path);
         g_check_uv = fopen(name, "wb");
     }
-#ifdef STITCH_CUDA
-    const char *lane = getenv("STITCH_CUDA"), *flatten = getenv("STITCH_FLATTEN");
-    g_flatten_cpu = !flatten || strcmp(flatten, "gpu");
+#ifdef HX_STITCH_DEVICE
+    const char *lane = getenv("STITCH_GPU"), *flatten = getenv("STITCH_FLATTEN");
+    if (!lane)
+        lane = getenv("STITCH_CUDA");
+    if (flatten && strcmp(flatten, "cpu") && strcmp(flatten, "gpu"))
+        return usage();
+    g_flatten_cpu = !hx_stitch_backend()->emit_flatten || (flatten && !strcmp(flatten, "cpu"));
+    g_require_device = lane && !strcmp(lane, "1");
     if (!lane || strcmp(lane, "0"))
-        gpu = stitch_cuda_open();
+        gpu = hx_stitch_backend()->open();
+    if (!gpu && g_require_device) {
+        fprintf(stderr, "stitch: requested device unavailable\n");
+        return 1;
+    }
     if (gpu)
-        printf("stitch: CUDA lane on %s, flattening on the %s\n", stitch_cuda_name(gpu),
+        printf("stitch: device lane on %s, flattening on the %s\n", hx_stitch_backend()->name(gpu),
             g_flatten_cpu ? "CPU" : "GPU");
     else
         printf("stitch: CPU lane\n");
     if (gpu && getenv("STITCH_TIMES"))
-        stitch_cuda_timed(gpu);
+        hx_stitch_backend()->timed(gpu);
     if (gpu && units_fit(units, nunits)) {
         g_keep_units = 1;
         each_block((size_t)nunits, units, load_block);
@@ -2954,10 +2958,12 @@ int main(int argc, char **argv) {
             return 1;
         int64_t since = tick(), rcnt = 0;
         SeamPair *raw = NULL;
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
         if (gpu) {
             raw =
                 seam_raw_cuda(gpu, k, ua, ub, ov_lo, ov_hi, seam_dist, seam_dn, gid_wlocal, &rcnt);
+            if (!raw && g_require_device)
+                return 1;
             g_fell += !raw;
         }
 #endif
@@ -3191,9 +3197,9 @@ int main(int argc, char **argv) {
             (long long)nnv, 100.0 * agree / fmax(1.0, (double)nnv), clock_sec() - t0);
         fflush(stdout);
     }
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
     if (gpu)
-        stitch_cuda_units_drop(gpu);
+        hx_stitch_backend()->units_drop(gpu);
 #endif
     for (int64_t i = 0; g_check && i < nnv; i++)
         fprintf(
@@ -3255,7 +3261,27 @@ int main(int argc, char **argv) {
             tcnt++;
         }
         int64_t slog[3] = {0};
-        hx_level_minimize(total_gids, tcnt, tp, tq, tk, tup, tdn, gw_sol, 4, slog);
+        {
+            const HxLevelBackend *backend = NULL;
+            void *device = NULL;
+#ifdef HX_LEVEL_DEVICE_ENABLED
+            if (gpu && total_gids > 1 && tcnt) {
+                backend = hx_flow_backend();
+                device = hx_level_prepare(backend, total_gids, tcnt, tp, tq, tk);
+                if (!device) {
+                    fprintf(stderr, "stitch: cannot allocate device winding graph\n");
+                    return 1;
+                }
+            }
+#endif
+            int64_t cuts = device
+                ? backend->solve(device, tup, tdn, gw_sol, 4, slog)
+                : hx_level_minimize(total_gids, tcnt, tp, tq, tk, tup, tdn, gw_sol, 4, slog);
+            if (device)
+                backend->close(device);
+            if (cuts < 0)
+                return 1;
+        }
         int64_t nb_ok = 0;
         for (int64_t i = 0; i < nnv; i++)
             nb_ok += gw_sol[nvotes[i].b] - gw_sol[nvotes[i].a] == nvotes[i].k;
@@ -3419,7 +3445,7 @@ int main(int argc, char **argv) {
     int32_t nkeep = 0;
     while (nkeep < nsheets && sord[nkeep].count >= min_nodes)
         nkeep++;
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
     int32_t *gid_sheet = malloc((size_t)(total_gids ? total_gids : 1) * sizeof(int32_t));
     for (int32_t g = 0; g < total_gids; g++)
         gid_sheet[g] = root_to_sh[uf_find(guf, g)];
@@ -3449,7 +3475,7 @@ int main(int argc, char **argv) {
         int32_t bn = b1 - b0;
         int64_t gather_since = tick();
         int gathered = 0, emitted = 0;
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
         if (gpu && g_keep_units) {
             GatherJob gather = {.units = units,
                 .nunits = nunits,
@@ -3499,12 +3525,16 @@ int main(int argc, char **argv) {
             unload_unit_surfels(&units[k]);
         }
         lap(T_GATHER, gather_since);
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
         if (gpu) {
             emitted = !emit_batch_cuda(&ec, gpu, b_buf, b_len, bn, sord + b0, sh_units);
             if (!emitted) {
                 g_fell++;
                 writer_wait();
+                if (g_require_device) {
+                    fprintf(stderr, "stitch: device emit failed\n");
+                    return 1;
+                }
                 printf("stitch: CUDA emit failed for sheets %d..%d, CPU lane\n", b0, b1);
             }
         }
@@ -3538,7 +3568,7 @@ int main(int argc, char **argv) {
         }
         b0 = b1;
     }
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
     writer_wait();
     free(gid_sheet);
 #endif
@@ -3593,13 +3623,13 @@ int main(int argc, char **argv) {
             spent[T_EDGES], spent[T_FLATTEN], spent[T_GRIDS], spent[T_WRITE],
             gpu ? "CUDA lane, emit stages by the clock" : "CPU lane, emit stages over threads");
     }
-#ifdef STITCH_CUDA
+#ifdef HX_STITCH_DEVICE
     if (gpu && getenv("STITCH_TIMES"))
-        stitch_cuda_report(gpu);
+        hx_stitch_backend()->report(gpu);
     if (gpu)
         printf("stitch: %lld ties and %lld failed GPU stages settled on the CPU\n",
             (long long)g_ties, (long long)g_fell);
-    stitch_cuda_close(gpu);
+    hx_stitch_backend()->close(gpu);
 #endif
     if (g_check)
         fclose(g_check);

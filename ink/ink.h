@@ -727,6 +727,28 @@ Model chosen_model(Arena *a) {
     return m;
 }
 
+static int texture_requested(void) {
+    const char *mode = env("HERCULEX_STACK_SAMPLER", "texture");
+    need(!strcmp(mode, "texture") || !strcmp(mode, "cpu"),
+        "HERCULEX_STACK_SAMPLER requires cpu or texture");
+    return !strcmp(mode, "texture");
+}
+
+static int texture_reader(const Model *m) {
+#ifdef HX_STACK_DEVICE
+    return strcmp(m->backend, "studio") && texture_requested();
+#else
+    return 0;
+#endif
+}
+
+static void hash_sampling(Arena *a, EVP_MD_CTX *ctx, int texture) {
+    if (texture) {
+        ink_hash_file(ctx, fmt(a, "%s/sampling/sample_cuda/stack.cu", HOME));
+        ink_hash_file(ctx, fmt(a, "%s/sampling/stack_backend.h", HOME));
+    }
+}
+
 void model_digest(Arena *a, const Model *m, char *out) {
     EVP_MD_CTX *c = EVP_MD_CTX_new();
     need(c && EVP_DigestInit_ex(c, EVP_sha256(), NULL), "cannot start ink model hash");
@@ -744,6 +766,7 @@ void model_digest(Arena *a, const Model *m, char *out) {
             need(EVP_DigestUpdate(c, precision, strlen(precision)), "cannot hash Studio precision");
         }
     }
+    hash_sampling(a, c, texture_reader(m));
     u8 d[32];
     need(EVP_DigestUpdate(c, SAMPLING, strlen(SAMPLING)) && EVP_DigestFinal_ex(c, d, NULL),
         "cannot finish ink model hash");
@@ -1072,6 +1095,8 @@ typedef struct {
     int rows;
     Reader *reader;
     StudioReader *studio;
+    const HxStackBackend *sampler;
+    void *sample_cache;
 } Stage;
 
 int read_by(Stage *g, json_object *side, int turn) {
@@ -1103,8 +1128,8 @@ int ink_is_current(Stage *g, Job *j, Arena *a) {
 }
 
 char *kept_window(Stage *g, Job *j, Arena *a) {
-    return fmt(a, "%s/%s/%s/%s/%s/piece-%04d.zst", g->windows, g->sample, g->scan, SAMPLING,
-        j->unit, j->piece);
+    return fmt(a, "%s/%s/%s/%s/%s/piece-%04d.zst", g->windows, g->sample, g->scan,
+        texture_reader(&g->model) ? g->digest : SAMPLING, j->unit, j->piece);
 }
 
 void write_png(Arena *a, const char *path, const u8 *grey, int w, int h) {
@@ -1141,7 +1166,7 @@ typedef struct {
 } Read;
 
 void write_side(Arena *a, const char *path, Recto fibres, char *const *names, const f64 *values,
-    int looks, const char *written, const char *model, int turn) {
+    int looks, const char *written, const char *model, int turn, int texture) {
     char *text = fmt(a,
         "{\"fibres\": {\"face\": \"%s\", \"polarity\": %s, \"error\": %s, \"tiles\": %d}",
         fibres.face, fibres.tiles >= FEWEST_FIBRE_TILES ? python_float(a, fibres.polarity) : "null",
@@ -1149,6 +1174,8 @@ void write_side(Arena *a, const char *path, Recto fibres, char *const *names, co
     for (int k = 0; k < looks; k++) {
         text = fmt(a, "%s, \"%s\": %s", text, names[k], python_float(a, values[k]));
     }
+    if (texture)
+        text = fmt(a, "%s, \"sampler\": \"texture\"", text);
     text = fmt(
         a, "%s, \"written\": \"%s\", \"model\": \"%s\", \"turn\": %d}", text, written, model, turn);
     write_file(path, text, strlen(text));
@@ -1180,6 +1207,9 @@ Piece *sample_piece(Stage *g, Job *j, const Bricks *store) {
     int cached = newer(kept, j->folder, a) && exists(j->out) && exists(layer0) && side &&
         mtime_ns(kept) <= mtime_ns(record) && json_object_object_get_ex(side, "written", &was);
     json_object *turned = 0;
+    json_object *sampler_tag = NULL;
+    cached = cached &&
+        (json_object_object_get_ex(side, "sampler", &sampler_tag) == texture_reader(&g->model));
     if (cached && json_object_object_get_ex(side, "turn", &turned)) {
         cached = json_object_get_int(turned) == j->turn;
     } else if (cached) {
@@ -1208,7 +1238,8 @@ Piece *sample_piece(Stage *g, Job *j, const Bricks *store) {
         Arena scratch = arena(a->size);
         Surface s = load_surface(&scratch, j->folder);
         Readable r = readable(&scratch, s, g->line, g->rows);
-        Stack stack = flatten(&scratch, &r, j->turn, store, LAYERS);
+        Stack stack =
+            flatten_backend(&scratch, &r, j->turn, store, LAYERS, g->sampler, g->sample_cache);
         h = stack.height;
         w = stack.width;
         i64 n = (i64)h * w;
@@ -1282,8 +1313,8 @@ Piece *sample_piece(Stage *g, Job *j, const Bricks *store) {
         write_png(a, j->out, sheet, w, h);
         if (strcmp(env("HERCULEX_KEEP_STACKS", "1"), "0") != 0) {
             keep_window(a,
-                fmt(a, "%s/%s/%s/%s/%s/piece-%04d.zst", g->windows, g->sample, g->scan, SAMPLING,
-                    j->unit, j->piece),
+                fmt(a, "%s/%s/%s/%s/%s/piece-%04d.zst", g->windows, g->sample, g->scan,
+                    texture_reader(&g->model) ? g->digest : SAMPLING, j->unit, j->piece),
                 face, h, w);
         }
     }
@@ -1338,7 +1369,7 @@ const char *write_ink_piece(const Stage *g, Piece *p) {
         }
         json_object_object_foreach(side, key, value) {
             int skip = !strcmp(key, "fibres") || !strcmp(key, "written") || !strcmp(key, "model") ||
-                !strcmp(key, "turn");
+                !strcmp(key, "turn") || !strcmp(key, "sampler");
             if (!skip && looks < 8) {
                 names[looks] = fmt(a, "%s", key);
                 values[looks++] = json_object_get_double(value);
@@ -1384,7 +1415,8 @@ const char *write_ink_piece(const Stage *g, Piece *p) {
         shown[i] = p->sheet[i] > 0 ? (u8)grey : 0;
     }
     write_png(a, beside(a, j->out, "-taught.png"), shown, w, h);
-    write_side(a, p->record, fibres, names, values, looks, p->written, g->digest, j->turn);
+    write_side(a, p->record, fibres, names, values, looks, p->written, g->digest, j->turn,
+        texture_reader(&g->model));
     return strcmp(p->written, "far") ? "near" : "far";
 }
 
@@ -1437,7 +1469,7 @@ typedef struct {
     Samplers *samplers;
     Piece *ready[PIECES_AHEAD];
     pthread_cond_t write_ready;
-    int head, count, written, background;
+    int head, count, written, background, claimed;
     f64 began, seconds;
 } InkWriter;
 
@@ -1445,8 +1477,10 @@ static void write_and_release(InkWriter *writer, Piece *piece) {
     Samplers *s = writer->samplers;
     f64 start = now();
     const char *written = piece->current ? "current" : write_ink_piece(s->g, piece);
+    pthread_mutex_lock(&s->lock);
     writer->seconds += now() - start;
     int done = ++writer->written;
+    pthread_mutex_unlock(&s->lock);
     if (done % 10 == 0 || done == s->count) {
         printf("%s %d of %d {'piece': 'piece-%04d', 'unit': '%s', 'written': '%s'} %.0f s\n",
             piece->job->unit, done, s->count, piece->job->piece, piece->job->unit, written,
@@ -1464,8 +1498,13 @@ static void write_and_release(InkWriter *writer, Piece *piece) {
 static void *write_ink_pieces(void *context) {
     InkWriter *writer = context;
     Samplers *s = writer->samplers;
-    for (int k = 0; k < s->count; k++) {
+    for (;;) {
         pthread_mutex_lock(&s->lock);
+        if (writer->claimed >= s->count) {
+            pthread_mutex_unlock(&s->lock);
+            break;
+        }
+        writer->claimed++;
         while (!writer->count) {
             pthread_cond_wait(&writer->write_ready, &s->lock);
         }
@@ -1840,7 +1879,7 @@ void stage_open(Arena *a, Stage *g, int argc, char **argv) {
 
 void stage_axis(Arena *a, Stage *g) {
     json_object *axis = json_read(fmt(a, "%s/sheet/axis.json", g->base));
-    need(axis != 0, "%s %s: no umbilicus kept; ./run.sh level.level.umbilicus %s %s keeps one",
+    need(axis != 0, "%s %s: no umbilicus kept; ./run.sh unroll.winding.umbilicus %s %s keeps one",
         g->sample, g->scan, g->sample, g->scan);
     g->rows = json_object_array_length(axis);
     g->line = push(a, g->rows * 3 * 8);
@@ -1977,6 +2016,19 @@ int ink_command(int argc, char **argv) {
         bricks_open(&a, &store, folder);
         int next = end < left ? ink_unit_end(jobs, end, left) : left;
         fetching = end < left && start_ink_fetch(&fetch, &g, jobs + end, next - end, 1);
+#ifdef HX_STACK_DEVICE
+        if (texture_reader(&g.model)) {
+            HxStackStore input = {
+                .bytes = store.data, .offsets = store.offsets, .mapped = store.mapped};
+            memcpy(input.brick, store.brick, sizeof(input.brick));
+            memcpy(input.grid, store.grid, sizeof(input.grid));
+            g.sampler = hx_texture_backend();
+            g.sample_cache = g.sampler->open(&input, GB);
+            need(g.sample_cache,
+                "cannot open texture brick cache; HERCULEX_STACK_SAMPLER=cpu selects the "
+                "reference");
+        }
+#endif
         Samplers samplers = {.g = &g, .jobs = jobs + k, .count = end - k, .store = &store};
         pthread_mutex_init(&samplers.lock, 0);
         pthread_cond_init(&samplers.ready_signal, 0);
@@ -1990,8 +2042,11 @@ int ink_command(int argc, char **argv) {
         need(workers > 0, "%s %s: cannot start ink samplers", g.sample, jobs[k].unit);
         InkWriter writer = {
             .samplers = &samplers, .write_ready = PTHREAD_COND_INITIALIZER, .began = began};
-        pthread_t writer_thread;
-        writer.background = !pthread_create(&writer_thread, NULL, write_ink_pieces, &writer);
+        pthread_t writers[3];
+        int writer_limit = texture_reader(&g.model) ? 3 : 1;
+        while (writer.background < writer_limit && writer.background < samplers.count &&
+            !pthread_create(writers + writer.background, NULL, write_ink_pieces, &writer))
+            writer.background++;
         Piece *previous = 0;
         for (int i = 0; i <= end - k; i++) {
             Piece *p = 0;
@@ -2027,8 +2082,11 @@ int ink_command(int argc, char **argv) {
         for (int t = 0; t < workers; t++) {
             pthread_join(threads[t], 0);
         }
-        if (writer.background) {
-            pthread_join(writer_thread, NULL);
+        for (int t = 0; t < writer.background; t++)
+            pthread_join(writers[t], NULL);
+        if (g.sampler) {
+            g.sampler->close(g.sample_cache);
+            g.sample_cache = NULL;
         }
         pthread_cond_destroy(&writer.write_ready);
         pthread_cond_destroy(&samplers.room);
@@ -2127,12 +2185,12 @@ int follow_fetch(int argc, char **argv) {
         return 0;
     }
     stage_axis(&a, &g);
-    char *method = first_line(&a, (char *[]){"./run.sh", "level.level.run_levels", "method", 0});
+    char *method = first_line(&a, (char *[]){"./run.sh", "unroll.winding.run_levels", "method", 0});
     need(method != 0, "the level fit names no method");
     char *same[256];
     int sames = 0;
-    Bytes aliases = exists("level/level/same_output_methods.txt")
-        ? read_file(&a, "level/level/same_output_methods.txt")
+    Bytes aliases = exists("unroll/winding/same_output_methods.txt")
+        ? read_file(&a, "unroll/winding/same_output_methods.txt")
         : (Bytes){0};
     char *text = fmt(&a, "%.*s", (int)aliases.size, aliases.data), *word;
     for (word = strsep(&text, " \n\t"); word && sames < 256; word = strsep(&text, " \n\t")) {

@@ -85,7 +85,7 @@ for scroll in PHercA PHercC; do
 done
 cat >"$fixture/run.sh" <<'EOF2'
 #!/bin/sh
-test "$1" = level.level.umbilicus && test "$2" = check && test "$3" != PHercC
+test "$1" = unroll.winding.umbilicus && test "$2" = check && test "$3" != PHercC
 EOF2
 chmod +x "$fixture/run.sh"
 cd "$fixture"
@@ -101,4 +101,4 @@ fi
 virtual="$HERCULEX_OUTPUTS/unwrapping/level/PHercV/virtual-L2/sheet"
 mkdir -p "$virtual"
 printf '[[0,7,8],[50,7,8]]\n' >"$virtual/axis.json"
-"$binary" level.level.umbilicus check PHercV virtual-L2
+"$binary" unroll.winding.umbilicus check PHercV virtual-L2

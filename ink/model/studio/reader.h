@@ -26,6 +26,13 @@ static StudioReader *studio_open(Arena *a, const char *weights) {
         dup2(response[1], STDOUT_FILENO);
         close(request[0]);
         close(response[1]);
+        const char *bin = env("HERCULEX_STUDIO_BIN", "");
+        if (*bin) {
+            const char *batch = env("HERCULEX_STUDIO_BATCH", "8");
+            const char *mode = env("HERCULEX_STUDIO_MODE", "f444");
+            execlp(bin, bin, "worker", weights, "--batch", batch, "--mode", mode, NULL);
+            _exit(127);
+        }
         const char *python = env("HERCULEX_PYTHON", "python3");
         execlp(python, python, "-I", "ink/model/studio/worker.py", weights, NULL);
         _exit(127);

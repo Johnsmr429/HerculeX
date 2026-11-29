@@ -136,8 +136,8 @@ static int laid_out(const char *base, const char *sample, const char *scan, glob
     if (!layout_needed(base, units, &framed))
         return 0;
     char *arguments[7] = {"./run.sh",
-        framed ? "level.level.scroll_layout" : "level.layout.mosaic_layout", (char *)sample,
-        (char *)scan, NULL, NULL, NULL};
+        framed ? "unroll.winding.scroll_layout" : "unroll.level_layout.mosaic_layout",
+        (char *)sample, (char *)scan, NULL, NULL, NULL};
     if (!strncmp(name_of(units->gl_pathv[0]), "band-", 5))
         arguments[4] = "band";
     return run_stage_span(arguments, "layout", scan);

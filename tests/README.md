@@ -19,7 +19,7 @@ time by default. Use `--workers N` to set concurrency.
 The unroll pipeline fixture checks trace failures, queue dependencies, saved settings, resuming reads, publication
 and per-model face backups with stub stages. It needs no CT downloads or GPU.
 
-On Apple silicon, use the job board for the GPU and reader tests.
+The device trace golden compares a three-cylinder volume with the CPU reference. On Apple silicon it requires a byte-identical graph from Metal. Run GPU and reader tests on the Apple board.
 
 ```sh
 ./run.sh board room 3

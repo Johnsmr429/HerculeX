@@ -103,15 +103,16 @@ static int command_fixture(int argc, char **argv) {
     fprintf(log, "%s\n", json_object_to_json_string_ext(row, JSON_C_TO_STRING_PLAIN));
     need(!fclose(log), "cannot finish fixture log");
     json_object_put(row);
-    if (!strcmp(argv[0], "paths") || !strcmp(argv[0], "runner.keep_faces")) {
+    if (!strcmp(argv[0], "paths") || !strcmp(argv[0], "runner.keep_faces") ||
+        !strcmp(argv[0], "runner.build_stage")) {
         dispatch_native(argc, argv);
     }
     if (!strcmp(argv[0], "unwrap") || !strcmp(argv[0], "unroll")) {
-        char *command[argc + 2];
+        char *command[argc + 3];
         command[0] = "bash";
-        command[1] = !strcmp(argv[0], "unwrap") ? "unroll/unwrap.sh" : "unroll/pipeline.sh";
-        memcpy(command + 2, argv + 1, (size_t)(argc - 1) * sizeof(*argv));
-        command[argc + 1] = NULL;
+        command[1] = "unroll/unwrap.sh";
+        memcpy(command + 2, argv, (size_t)argc * sizeof(*argv));
+        command[argc + 2] = NULL;
         execv("/bin/bash", command);
         die("cannot start fixture pipeline");
     }
@@ -135,8 +136,9 @@ static int command_fixture(int argc, char **argv) {
             fmt(&memory, "%s/unwrapping/level/S/V/faces/level-0%s/ink.png", base, suffix);
         need(!unlink(face) || errno == ENOENT, "cannot consume fixture face");
     } else {
-        need(!strcmp(argv[0], "board") || !strcmp(argv[0], "card"), "unexpected command: %s",
-            argv[0]);
+        need(!strcmp(argv[0], "board") || !strcmp(argv[0], "unroll.winding.run_levels") ||
+                !strcmp(argv[0], "card"),
+            "unexpected command: %s", argv[0]);
     }
     return 0;
 }
@@ -156,7 +158,7 @@ static int trace_fixture(int argc, char **argv) {
         return 1;
     }
     text(fmt(&memory, "%s/record.json", out), "{}");
-    u8 data[80] = {0};
+    i64 data[10] = {1, 1};
     write_file(fmt(&memory, "%s/surfels.bin", graph), data, sizeof(data));
     return 0;
 }
@@ -203,22 +205,28 @@ int main(int argc, char **argv) {
     need(resolved && strlen(resolved) < sizeof(fixture), "fixture path too long");
     snprintf(fixture, sizeof(fixture), "%s", resolved);
     free(resolved);
-    const char *scripts[] = {"pipeline.sh", "unwrap.sh", "units.sh"};
-    for (int i = 0; i < 3; i++) {
+    const char *scripts[] = {
+        "pipeline.sh", "unwrap.sh", "units.py", "trace_stream.py", "atlas_plan.py", "fetch.py"};
+    for (int i = 0; i < 6; i++) {
         Bytes code = read_file(&memory, fmt(&memory, "%s/unroll/%s", source, scripts[i]));
         const char *target = at(fmt(&memory, "unroll/%s", scripts[i]));
         write_file(target, code.data, code.size);
         need(!chmod(target, 0755), "cannot install fixture pipeline");
     }
-    mkdirs(at("level/level/threads_apple"));
-    mkdirs(at("level/level/threads_cuda"));
+    mkdirs(at("unroll/winding/threads_apple"));
+    mkdirs(at("unroll/winding/threads_cuda"));
     const char *sources[] = {"level_solver.c", "sheet_flattening.c", "scroll_axis.c"};
     for (int i = 0; i < 3; i++) {
-        text(at(fmt(&memory, "level/level/%s", sources[i])), "");
+        text(at(fmt(&memory, "unroll/winding/%s", sources[i])), "");
     }
+    text(at("base.h"), "");
+    text(at("runner/compiler_cuda/targets.sh"), "");
+    text(at("unroll/winding/level_device.h"), "");
+    executable(at("runtime/bin/libatlas-ct.so"), "#!/bin/sh\nexit 9\n");
     executable(at("run.sh"), "#!/bin/sh\nexec 2>&1\nexec \"$HX_AUDIT_SELF\" --fixture \"$@\"\n");
     executable(
         at("runtime/bin/unroll-trace"), "#!/bin/sh\nexec \"$HX_AUDIT_SELF\" --trace \"$@\"\n");
+    executable(at("runtime/bin/unroll-layout"), "#!/bin/sh\nexit 9\n");
     executable(at("runtime/bin/unroll-stitch"), "#!/bin/sh\nexit 9\n");
     const char *python = python_path();
     executable(at("bin/python3"),
@@ -244,6 +252,11 @@ int main(int argc, char **argv) {
     setenv("UNROLL_WORK", at("work with spaces"), 1);
     setenv("UNROLL_RUNS", at("runs with spaces"), 1);
     setenv("PATH", fmt(&memory, "%s:%s", at("bin"), getenv("PATH")), 1);
+    text(at("work with spaces/axis.json"), "[]");
+    execute(0,
+        (char *[]){(char *)python, "-c",
+            "import numpy,sys; numpy.savez(sys.argv[1], shape=[1,1,1])",
+            (char *)at("work with spaces/papyrus_mask_L4.npz"), NULL});
     text(at("work with spaces/scan.json"),
         "{\"scroll\":\"S\",\"scan\":\"V\",\"curl\":1,\"voxel_um\":9.362}");
     text(at("work with spaces/units_plan.json"),
@@ -269,7 +282,7 @@ int main(int argc, char **argv) {
     const char *result = audit(1, "unroll", "S", "V", "trace");
     need(strstr(result, "2 unit(s) failed") && strstr(result, "missing.fetch.log") &&
             strstr(result, "broken.log"),
-        "trace failures or their log paths were lost");
+        "trace failures or their log paths were lost: %s", result);
     const char *graph = at("work with spaces/graphs/good/surfels.bin");
     i64 stamp = mtime_ns(graph);
     unsetenv("HX_AUDIT_FETCH_FAIL");
@@ -278,6 +291,11 @@ int main(int argc, char **argv) {
         "trace retry rewrote a finished graph");
     const char *sentinel = at("runs with spaces/pieces/keep");
     text(sentinel, "existing pieces");
+    audit(9, "unroll", "S", "V", "stitch");
+    need(equals(sentinel, "existing pieces"), "a failed stitch removed earlier pieces");
+    need(strstr(audit(2, "unroll", "--mode", "unknown", "S", "V", "trace"), "Unknown Trace mode"),
+        "invalid surface mode was accepted");
+    audit(0, "unroll", "--mode", "level", "S", "V", "plan");
     need(!unlink(at("work with spaces/units/missing/record.json")), "cannot remove fixture record");
     need(strstr(audit(1, "unroll", "S", "V", "stitch"), "unfinished") &&
             equals(sentinel, "existing pieces"),

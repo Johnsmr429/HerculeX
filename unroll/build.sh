@@ -2,7 +2,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 hx=$here
-until [ -x "$hx/run.sh" ] && [ -d "$hx/level/level" ]; do
+until [ -x "$hx/run.sh" ] && [ -d "$hx/unroll/winding" ]; do
     if [ "$hx" = / ]; then
         echo "$0: not inside a HerculeX checkout" >&2
         exit 1
@@ -12,39 +12,46 @@ done
 cd "$hx"
 lane=threads_apple
 extra=(-fblocks)
-libs=(json-c libtiff-4)
+host_parallel=-fblocks
+libs=(libcurl blosc zlib json-c libtiff-4 libpng libjpeg libzip libcrypto libzstd)
 link=()
-trace_cuda=()
-stitch_cuda=()
+trace_device=()
+stitch_device=()
 mkdir -p runtime/bin
+outbin=$(mktemp -d runtime/bin/.unroll-build.XXXXXXXX)
+trap 'rm -rf "$outbin"' EXIT
 if [ "$(uname)" = Darwin ]; then
-    link=(-framework Accelerate)
+    link=(-framework Accelerate -framework Metal -framework Foundation)
+    extra+=(-ffp-contract=off)
+    cat "$here/trace_apple/crest_tile.h" "$here/trace_apple/crest.metal" | xxd -i -n crest_source >"$outbin/crest_source.h"
+    xxd -i -n stitch_source "$here/stitch_apple/stitch.metal" >"$outbin/stitch_source.h"
+    for kernel in trace_apple/crest stitch_apple/stitch; do
+        "${CC:-cc}" -O3 -fobjc-arc -ffp-contract=off -I"$outbin" -c "$here/$kernel.m" -o "$outbin/${kernel##*/}.o"
+    done
+    trace_device=(-DHX_TRACE_DEVICE "$outbin/crest.o")
+    stitch_device=(-DHX_STITCH_DEVICE "$outbin/stitch.o")
 else
     lane=threads_cuda
+    host_parallel=-fopenmp
     extra=(-fopenmp -Wno-format-truncation)
     if command -v nvcc >/dev/null 2>&1; then
-        codes=$(nvcc --list-gpu-code 2>/dev/null || true)
         arch=()
-        for sm in 80 89 120; do
-            if grep -qx "sm_$sm" <<<"$codes"; then
-                arch+=(-gencode "arch=compute_$sm,code=sm_$sm")
-            fi
-        done
-        if grep -qx sm_75 <<<"$codes"; then
-            arch+=(-gencode "arch=compute_75,code=[sm_75,compute_75]")
-        fi
-        nvcc -O3 ${arch[@]+"${arch[@]}"} -c "level/level/$lane/flow.cu" -o runtime/bin/unroll-flow.o
-        nvcc -O3 -fmad=false ${arch[@]+"${arch[@]}"} -c "$here/trace_cuda.cu" -o runtime/bin/unroll-trace.o
-        nvcc -O3 -fmad=false ${arch[@]+"${arch[@]}"} -c "$here/stitch_cuda.cu" -o runtime/bin/unroll-stitch.o
+        while IFS= read -r target; do arch+=("$target"); done < <(sh runner/compiler_cuda/targets.sh nvcc)
+        nvcc -O3 --fmad=false -Xcompiler -fPIC ${arch[@]+"${arch[@]}"} -c "unroll/winding/$lane/flow.cu" -o "$outbin"/unroll-flow.o
+        nvcc -O3 -Xcompiler -fPIC -fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/trace_cuda/trace_cuda.cu" -o "$outbin"/unroll-trace.o
+        nvcc -O3 -Xcompiler -fPIC -fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/stitch_cuda/stitch_cuda.cu" -o "$outbin"/unroll-stitch.o
+        nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/trace_cuda/edges_cuda.cu" -o "$outbin"/unroll-edges.o
+        nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/trace_cuda/rays_cuda.cu" -o "$outbin"/unroll-rays.o
+        nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -c "$here/atlas_cuda/blend.cu" -o "$outbin"/unroll-blend.o
         cuda_lib=$(dirname "$(dirname "$(command -v nvcc)")")/lib64
         if [ -f "$cuda_lib/libcudart_static.a" ]; then
             link=(-L"$cuda_lib" -lcudart_static -ldl -lrt -lpthread -lstdc++)
         else
             link=(-L"$cuda_lib" -lcudart -lstdc++)
         fi
-        extra+=(-DHERCULEX_CUDA_FLOW runtime/bin/unroll-flow.o)
-        trace_cuda=(-DTRACE_CUDA runtime/bin/unroll-trace.o)
-        stitch_cuda=(-DSTITCH_CUDA runtime/bin/unroll-stitch.o)
+        extra+=(-DHX_LEVEL_DEVICE_ENABLED "$outbin"/unroll-flow.o)
+        trace_device=(-DHX_TRACE_DEVICE -DHX_TRACE_GRAPH "$outbin"/unroll-trace.o "$outbin"/unroll-edges.o "$outbin"/unroll-rays.o)
+        stitch_device=(-DHX_STITCH_DEVICE "$outbin"/unroll-stitch.o)
     fi
 fi
 read -r -a cflags <<<"$(pkg-config --cflags "${libs[@]}")"
@@ -53,10 +60,21 @@ build() {
     local source=$1 out=$2
     shift 2
     "${CC:-cc}" -std=gnu11 -O3 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
-        -I"level/level/$lane" "${extra[@]}" "$@" "${cflags[@]}" "$source" \
-        level/level/level_solver.c level/level/sheet_flattening.c level/level/scroll_axis.c \
+        -I"unroll/winding/$lane" "${extra[@]}" "$@" "${cflags[@]}" "$source" \
+        "$here/trace_tiles.c" unroll/winding/level_solver.c unroll/winding/sheet_flattening.c unroll/winding/scroll_axis.c \
         "${ldflags[@]}" ${link[@]+"${link[@]}"} -lm -o "$out"
 }
-build "$here/trace.c" runtime/bin/unroll-trace ${trace_cuda[@]+"${trace_cuda[@]}"}
-build "$here/stitch.c" runtime/bin/unroll-stitch ${stitch_cuda[@]+"${stitch_cuda[@]}"}
-printf '%s\n%s\n' runtime/bin/unroll-trace runtime/bin/unroll-stitch
+build "$here/trace.c" "$outbin"/unroll-trace ${trace_device[@]+"${trace_device[@]}"}
+build "$here/stitch.c" "$outbin"/unroll-stitch ${stitch_device[@]+"${stitch_device[@]}"}
+"${CC:-cc}" -std=gnu11 -O3 -ffp-contract=off "$host_parallel" -I"unroll/winding/$lane" \
+    "${cflags[@]}" "$here/layout.c" unroll/winding/scroll_axis.c "${ldflags[@]}" -lm -o "$outbin"/unroll-layout
+if [ -f "$outbin/unroll-blend.o" ]; then
+    build "$here/trace.c" "$outbin"/libunroll-stream.so -shared -fPIC "${trace_device[@]}" "$outbin"/unroll-blend.o
+fi
+read -r -a ct_libs <<<"$(pkg-config --libs libcurl blosc zlib json-c)"
+"${CC:-cc}" -std=gnu11 -O3 -shared -fPIC "$host_parallel" -I"unroll/winding/$lane" \
+    "${cflags[@]}" "$here/atlas_ct.c" "${ct_libs[@]}" -o "$outbin"/libatlas-ct.so
+for target in "$outbin"/unroll-{trace,stitch,layout} "$outbin"/*.so; do
+    mv -f "$target" runtime/bin/
+done
+printf '%s\n' runtime/bin/unroll-{trace,stitch,layout}

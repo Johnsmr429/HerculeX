@@ -14,13 +14,13 @@ printf '%s\n' "$*" >> "$HERCULEX_TRACE"
 base=$HERCULEX_OUTPUTS/unwrapping/level/PHercT/v1
 unit=rows-0000-0002
 case "$1" in
-    level.detection.detect_nodes)
+    unroll.detection.detect_nodes)
         nodes=$HERCULEX_OUTPUTS/unwrapping/nodes/PHercT/v1/nodes
         mkdir -p "$nodes/$unit" "$base"
         printf '{"seconds":1}' > "$nodes/$unit/record.json"
         ln -s "$nodes" "$base/nodes"
         ;;
-    level.level.run_levels)
+    unroll.winding.run_levels)
         if [ "$2" = ready ]; then
             mkdir -p "$base/sheet"
             printf '[]\n' > "$base/sheet/axis.json"
@@ -31,7 +31,7 @@ case "$1" in
         printf '{"seconds":2,"pieces":[]}' > "$base/pieces/$unit/record.json"
         ;;
     board) test -f "$base/sheet/axis.json" ;;
-    level.layout.mosaic_layout)
+    unroll.level_layout.mosaic_layout)
         test -f "$base/pieces/$unit/record.json"
         mkdir -p "$base/sheet"
         printf '{"pieces":[{"area":410}]}' > "$base/sheet/layout.json"
@@ -44,7 +44,7 @@ SH
 chmod +x "$fixture/run.sh"
 
 cd "$fixture"
-"$binary" level.pipeline run all PHercT --scan v1
+"$binary" unroll.level_pipeline run all PHercT --scan v1
 grep -q '^fetch run PHercT --scan v1 --since ' "$HERCULEX_TRACE"
 grep -Fxq 'ink PHercT v1' "$HERCULEX_TRACE"
 grep -q '^runner.review_page PHercT v1 --url ' "$HERCULEX_TRACE"
@@ -65,6 +65,6 @@ if [ "$(uname -s)" = Darwin ]; then
         "$HERCULEX_OUTPUTS/unwrapping/level/PHercT/v1/curl.json"
     : >"$HERCULEX_TRACE"
     "$binary" level PHercT:v1
-    grep -Fxq 'level.level.run_levels ready PHercT v1' "$HERCULEX_TRACE"
+    grep -Fxq 'unroll.winding.run_levels ready PHercT v1' "$HERCULEX_TRACE"
     grep -q '^board add PHercT-fetch ' "$HERCULEX_TRACE"
 fi

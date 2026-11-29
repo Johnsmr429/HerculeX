@@ -3,11 +3,33 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 hx=$(cd "$here/.." && pwd)
 usage() {
-    printf '%s\n' 'Usage: ./run.sh unwrap [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...'
+    printf '%s\n' 'Usage: ./run.sh unwrap [--mode level|m7|atlas] [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...'
 }
+entry=$1
+shift
+mode=${UNROLL_MODE:-${UNROLL_PREDICTOR:-m7}}
+if [ "${1:-}" = --mode ]; then
+    [ "$#" -ge 2 ] || {
+        usage >&2
+        exit 2
+    }
+    mode=$2
+    shift 2
+fi
+case "$mode" in
+    atlas | atlas-mini-h) export UNROLL_MODE=atlas ;;
+    level | m7) export UNROLL_MODE=$mode ;;
+    *)
+        echo "Unknown Trace mode: $mode (level, m7, atlas)" >&2
+        exit 2
+        ;;
+esac
+unset UNROLL_PREDICTOR
+if [ "$entry" != unwrap ]; then exec "$here/pipeline.sh" "$@"; fi
 stage=all
 options=()
 specs=()
+scheduler=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -h | --help)
@@ -15,6 +37,14 @@ while [ "$#" -gt 0 ]; do
             exit 0
             ;;
         --queue) stage=queue ;;
+        --reads-per-gpu)
+            [ "$UNROLL_MODE" = level ] && [ "$#" -ge 2 ] || {
+                usage >&2
+                exit 2
+            }
+            scheduler=("$1" "$2")
+            shift
+            ;;
         --rotate180) options+=("$1") ;;
         --from)
             if [ "$#" -lt 2 ]; then
@@ -40,6 +70,14 @@ if [ "${#specs[@]}" -eq 0 ]; then
     exit 2
 fi
 cd "$hx"
+if [ "$UNROLL_MODE" = level ] && { [ "$stage" = queue ] || [ "$(uname)" != Darwin ]; } && [ "${#options[@]}" -eq 0 ]; then
+    export HERCULEX_INK_MODEL=${UNROLL_INK:-${HERCULEX_INK_MODEL:-reader-v3}}
+    exec ./run.sh unroll.level_schedule "${specs[@]}" ${scheduler[@]+"${scheduler[@]}"}
+fi
+[ "${#scheduler[@]}" -eq 0 ] || {
+    usage >&2
+    exit 2
+}
 for spec in "${specs[@]}"; do
     scroll=${spec%%:*}
     if [ "$scroll" != "$spec" ]; then

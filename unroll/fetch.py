@@ -50,9 +50,9 @@ def zarr_layout(url):
     if meta.get("dtype") not in ("|u1", "<u1", ">u1"):
         sys.exit(f"fetch: {url} holds {meta.get('dtype')}, not uint8")
     compressor = (meta.get("compressor") or {}).get("id")
-    if compressor != "blosc":
-        sys.exit(f"fetch: {url} is compressed with {compressor}, not blosc")
-    return tuple(int(c) for c in meta["chunks"]), int(meta.get("fill_value") or 0)
+    if compressor not in ("blosc", None):
+        sys.exit(f"fetch: {url} is compressed with {compressor}, not blosc or raw")
+    return tuple(int(c) for c in meta["chunks"]), int(meta.get("fill_value") or 0), compressor
 
 
 def drop_cache(fd, offset, length):
@@ -63,9 +63,9 @@ def drop_cache(fd, offset, length):
             pass
 
 
-def fetch_box(url, box, out_path, workers=32, mask=None):
+def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
     (z0, z1), (y0, y1), (x0, x1) = box
-    (cz, cy, cx), fill = zarr_layout(url)
+    (cz, cy, cx), fill, compressor = zarr_layout(url)
     Z, Y, X = z1 - z0, y1 - y0, x1 - x0
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     if os.path.exists(out_path):
@@ -134,7 +134,8 @@ def fetch_box(url, box, out_path, workers=32, mask=None):
                 raw = read_chunk(gz, gy, gx)
                 if raw is None:
                     return key, None
-                return key, decompress(raw, cz * cy * cx).reshape(cz, cy, cx)
+                data = decompress(raw, cz * cy * cx) if compressor else np.frombuffer(raw, dtype=np.uint8)
+                return key, data.reshape(cz, cy, cx)
             except urllib.error.HTTPError as e:
                 if e.code in (403, 404):
                     return key, None
@@ -150,6 +151,9 @@ def fetch_box(url, box, out_path, workers=32, mask=None):
     def chunk_needed(sz0, sz1, sy0, sy1, sx0, sx1):
         if mask is None:
             return True
+        if not zero:
+            sz0, sy0, sx0 = max(z0, sz0 - 191), max(y0, sy0 - 191), max(x0, sx0 - 191)
+            sz1, sy1, sx1 = min(z1, sz1 + 191), min(y1, sy1 + 191), min(x1, sx1 + 191)
         mz0 = min(sz0 // 16, mask_shape[0] - 1)
         mz1 = min((sz1 - 1) // 16, mask_shape[0] - 1)
         my0 = min(sy0 // 16, mask_shape[1] - 1)
@@ -189,7 +193,7 @@ def fetch_box(url, box, out_path, workers=32, mask=None):
                             sy0 - gy * cy : sy1 - gy * cy,
                             sx0 - gx * cx : sx1 - gx * cx,
                         ]
-                if mask is not None:
+                if mask is not None and zero:
                     for iz in range(sz1 - sz0):
                         inside = mask[min((sz0 + iz) // 16, mask_shape[0] - 1)][np.ix_(yi, xi)]
                         total_vox += int(np.count_nonzero(slab[iz]))
@@ -214,17 +218,17 @@ def fetch_box(url, box, out_path, workers=32, mask=None):
     return kept_vox, total_vox
 
 
-def fetch_unit(work, name, out_path, workers=32):
+def fetch_unit(work, name, out_path, workers=32, url=None, zero=True):
     work = Path(work)
     plan = {u["name"]: u for u in json.loads((work / "units_plan.json").read_text())}
     u = plan[name]
     z0, z1, y0, y1, x0, x1 = u["z0"], u["z1"], u["y0"], u["y1"], u["x0"], u["x1"]
-    url = json.loads((work / "scan.json").read_text())["m7_url"]
+    url = url or json.loads((work / "scan.json").read_text())["m7_url"]
     m = np.load(work / "papyrus_mask_L4.npz")
     shape = tuple(m["shape"])
     mask = np.unpackbits(m["mask"], axis=-1)[..., : shape[2]].astype(bool)
     t = time.time()
-    kept, total = fetch_box(url, ((z0, z1), (y0, y1), (x0, x1)), out_path, workers=workers, mask=mask)
+    kept, total = fetch_box(url, ((z0, z1), (y0, y1), (x0, x1)), out_path, workers=workers, mask=mask, zero=zero)
     print(f"masked {name}: kept {kept} of {total} m7 voxels ({time.time() - t:.1f}s)", flush=True)
 
 
@@ -238,6 +242,8 @@ def main():
     unit.add_argument("out")
     unit.add_argument("--work", required=True, help="folder with units_plan.json, scan.json, papyrus_mask_L4.npz")
     unit.add_argument("--workers", type=int, default=32)
+    unit.add_argument("--url", help="another uint8 zarr level, such as the CT, instead of the m7 prediction")
+    unit.add_argument("--chunks-only", action="store_true", help="skip chunks outside the papyrus but keep voxels")
     box = sub.add_parser("box", help="any box of a zarr level, unmasked")
     box.add_argument("url")
     box.add_argument("box", help="z0:z1,y0:y1,x0:x1")
@@ -245,7 +251,7 @@ def main():
     box.add_argument("--workers", type=int, default=32)
     args = ap.parse_args()
     if args.mode == "unit":
-        fetch_unit(args.work, args.name, args.out, args.workers)
+        fetch_unit(args.work, args.name, args.out, args.workers, args.url, not args.chunks_only)
     else:
         ranges = tuple(tuple(int(v) for v in part.split(":")) for part in args.box.split(","))
         fetch_box(args.url, ranges, args.out, args.workers)

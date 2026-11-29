@@ -95,7 +95,7 @@ static int current(const Fetch *fetch, const char *method) {
     if (!strcmp(method, fetch->method)) {
         return 1;
     }
-    FILE *aliases = fopen("level/level/same_output_methods.txt", "r");
+    FILE *aliases = fopen("unroll/winding/same_output_methods.txt", "r");
     if (!aliases) {
         return 0;
     }
@@ -726,7 +726,7 @@ static int run(int argc, char **argv, const char *method) {
 }
 
 static int level_method(char *method, int size) {
-    char *arguments[] = {"./run.sh", "level.level.run_levels", "method", NULL};
+    char *arguments[] = {"./run.sh", "unroll.winding.run_levels", "method", NULL};
     pid_t child;
     int fd = command_output(arguments, &child);
     if (fd < 0) {

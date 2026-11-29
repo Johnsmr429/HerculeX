@@ -2,32 +2,31 @@
   <img src="docs/images/herculex-hero.png" width="100%" alt="HerculeX" />
 </div>
 
-HerculeX is a modular framework for virtually unwrapping carbonized Herculaneum scrolls from X-ray CT and reading their ink. The newest version of HerculeX introduces the trace 1.5 engine for whole-scroll unrolling and reading. You can also use level 1.1 as an alternative — a rewrite and improvement to level 1.0 with added curl setup, umbilicus tracking, and a rewrite in C for faster unrolling.
+HerculeX v1.6 unwraps carbonized Herculaneum scrolls from X-ray CT and reads their ink. Trace selects the surface with `--mode level|m7|atlas`.
 
-- **Two interchangeable fits.** `./run.sh unwrap` runs trace 1.5 from a surface prediction; `./run.sh level` runs the
-  level 1.1 detector and exact winding fit directly from CT.
-- **Exact winding.** Both engines solve winding as an integer optimization problem to proven optimality rather than greedily growing surfaces.
-- **Isometric surfaces.** Flattened pieces preserve true 3D lengths: 96.7% of neighboring grid steps lie within 10% of their 3D length on PHerc1545 (trace 1.5) and 84–93% on PHerc1545/PHerc1667 units (level 1.1).
-- **Runs on a laptop or GPU server.** Level 1.1 unwraps a 9.4 µm scroll in about two hours on an M1 Pro MacBook Pro (16 GB RAM); trace 1.5 runs in ~64 s per slab on an RTX 5090.
-- **Local viewer and annotation.** HerculeX, as an end-to-end framework, is useful for finding interesting sectors for the First Letters Prize or annotating letters for ink model training. Eventually its purpose is to unroll and read whole scrolls of the Vesuvius Challenge, and then go beyond that to understand the mysteries of thousands of buried Herculaneum scrolls.
+- **m7** traces crests in published surface probabilities. Native m7 can also predict the surface from CT.
+- **atlas** predicts the surface from CT with Atlas-mini-h, then uses the same slab tracer, stitcher and strip layout.
+- **level** detects sheet nodes directly in CT and fits integer winding levels to their graph.
+
+All three produce surface grids for the same normal-aligned sampler, ink readers and tiled viewer.
 
 ## Overview
 
-Carbonized by the eruption of Mount Vesuvius in 79 AD, the Herculaneum scrolls cannot be unrolled. The [Vesuvius Challenge](https://scrollprize.org) publishes their X-ray CT scans and awards prizes for reading them. HerculeX takes a scroll's open-data OME-Zarr scan through five stages:
+Carbonization made the Herculaneum scrolls too fragile to open physically. The [Vesuvius Challenge](https://scrollprize.org) publishes their X-ray CT scans and awards prizes for reading them. HerculeX takes a scroll's open-data OME-Zarr scan through five stages:
 
 | Stage | Module | What it does |
 | --- | --- | --- |
 | 1. CT scan | [`scans/`](scans/README.md) | Choose the scan and fetch OME-Zarr CT bricks on demand by byte range. |
-| 2. Surface fit | [`unroll/`](unroll/README.md) or [`level/`](level/README.md) | **Trace 1.5** (`unroll/`): trace 768-slice slabs, stitch global windings into `tifxyz` segments, lay out one strip. **Level 1.1** (`level/`): detect nodes directly from CT and solve exact winding levels. |
+| 2. Surface fit | [Trace](unroll/README.md) | `m7` and `atlas` trace overlapping slabs and stitch them into one strip. `level` fits winding levels to CT sheet nodes. |
 | 3. Surface volumes | [`sampling/`](sampling/README.md) | Sample 31 normal-offset layers along each `tifxyz` piece and select the recto (written face) from fiber direction. |
 | 4. Ink maps | [`ink/`](ink/README.md) | Run Reader v3, Reader-PU, Studio, Jeff's Studio post-train, or a local checkpoint. |
 | 5. Scroll page | [`viewer/`](viewer/README.md) | Compose a lossless tile pyramid, open the WebGL2 viewer, and add the build to the start page. |
 
-## Trace 1.5 method
+## Slab tracing and stitching
 
 <p><img src="docs/images/unroll/hero.png" width="100%" alt="Trace 1.5 on PHerc1545. Trace: surfels with their normals in one slab at z 4720, from crests to surfels to patches to a winding solve. Stitch: the whole scroll's cross-section at z 4720 coloured by global winding, from winding 6 at the centre to winding 87 outside, after seam votes, winding shifts and pieces. Layout and read: the published page, a 7.75 m strip in four rows, and a Reader-PU ink passage with letters. Bars: trace 1.5 against level 1.1 on PHerc1545, laid out 9,659 against 8,836 cm², largest piece 40.0 against 2.64 cm², largest joined area 5,681 against 373 cm²."></p>
 
-Trace 1.5 unwraps a whole scroll in three stages: **trace** (`unroll-trace`) solves integer windings independently on overlapping volumetric slabs; **stitch** (`unroll-stitch`) reconciles per-slab windings into one global scroll numbering and flattens isometric `tifxyz` segments (pieces); and **layout** (`layout.py`) aligns touching same-winding pieces into one continuous strip for ink reading. On PHerc1545 (`9.36 µm`), Trace 1.5 lays out **9,659 cm²** as a **7.75 m** strip (`40.0 cm²` largest piece, **5,681 cm²** largest joined area, `7,978 cm²` in joined groups ≥ 4 cm²), compared with **8,836 cm²** (`2.64 cm²` largest piece, **373 cm²** largest mosaic) from Level 1.1. See the [unroll guide](unroll/README.md) for every stage, CLI flag, and setting.
+Trace solves integer windings on overlapping slabs, reconciles them across seams and flattens the stitched pieces into `tifxyz` grids. The native layout aligns touching pieces on one strip. On PHerc1545 (`9.36 µm`), the published m7 run laid out **9,659 cm²** as a **7.75 m** strip (`40.0 cm²` largest piece, **5,681 cm²** largest joined area, `7,978 cm²` in joined groups ≥ 4 cm²), compared with **8,836 cm²** (`2.64 cm²` largest piece, **373 cm²** largest mosaic) from Level 1.1. See the [unroll guide](unroll/README.md) for every stage, CLI flag, and setting.
 
 ### 1. Trace each slab
 
@@ -61,7 +60,7 @@ Because each slab numbers its own windings independently (left), stitching recon
 
 The figures are drawn from the PHerc1545 run by [`docs/source/unroll/render.sh`](docs/source/unroll/render.sh).
 
-## Level 1.1 method
+## Level fit
 
 | Step           | Method                                                                                                                                                                                                                       |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -113,16 +112,12 @@ Each picture shows one scroll's whole sheet as HerculeX unrolled it, seen from t
 
 ## Get started
 
-HerculeX chooses one of two hardware lanes for your machine and writes to the same data folders. Both lanes run
-`level 1.1`, ink reading, and the viewer with native GPU acceleration (Metal/Core ML on `apple`, CUDA/cuDNN on `cuda`).
-**Trace 1.5 (`unroll/`) is GPU-accelerated on `cuda` only** — `unroll-trace` and `unroll-stitch` have no Metal backend
-and run on CPU only on Apple silicon (~15 min/slab on an M1 Pro vs ~64 s/slab on an RTX 5090), though the downstream
-`read` and `page` stages still use Apple Metal/Core ML.
+Trace selects the hardware lane at build time. Both lanes use the same graph, surface and viewer formats.
 
-| Lane    | Machine                            | GPU-accelerated stages                                                                                | You need                                                                                                                                       |
-| ------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cuda`  | Linux with one or more NVIDIA GPUs | Trace 1.5 (`unroll-trace`, `unroll-stitch`), level 1.1, ink reading                                   | NVIDIA driver, GCC, CUDA toolkit, cuDNN development files; Python 3 (`numpy`, `scipy`, `pillow`) for trace 1.5, plus `torch` for Studio models |
-| `apple` | A Mac with Apple silicon           | Level 1.1, ink reading (trace 1.5 tracing/stitching runs on CPU only, or offload slabs to CUDA/Colab) | Xcode Command Line Tools; Python 3 (`numpy`, `scipy`, `pillow`) for trace 1.5, plus `torch` for Studio models                                  |
+| Lane | Surface processing | Requirements |
+| --- | --- | --- |
+| Apple silicon | Metal crests and stitching, MPSGraph m7, MLX Atlas-mini-h, Metal level detection, Core ML ink | Xcode Command Line Tools, Python with NumPy, SciPy and Pillow. Atlas also needs the MLX C++ SDK. |
+| NVIDIA CUDA | Tiled crest and graph extraction, resident winding draws, GPU flattening, cuDNN m7, PyTorch or TensorRT Atlas, CUDA ink | GCC, NVIDIA driver, CUDA and cuDNN development files, NumPy, SciPy and Pillow. |
 
 ```sh
 git clone https://github.com/adambetka2/HerculeX.git
@@ -133,7 +128,7 @@ cd HerculeX
 ./run.sh unwrap PHerc0826:SCAN
 ```
 
-Replace `SCAN` with the scan ID from `./run.sh catalog` and `SIGN` with the scroll's hand-verified curl (`1` if radius grows as `atan2(y - cy, x - cx)` increases, `-1` if it shrinks; see [curl and umbilicus](level/level/README.md#curl-and-umbilicus)). Trace 1.5 also requires a scan voxel size between `7.5` and `10.0 µm` and a published `m7` surface prediction in the catalog (or `plan --m7 URL`); for scans without one, run `./run.sh level` instead. Scans whose open-data catalog entry includes an umbilicus (such as `PHerc0125` and `PHerc0826`) work out of the box; for other scrolls, place community centerlines in `records/umbilici/vesuvius-center-lines/` or supply an `axis.json` (see [level/level](level/level/README.md#curl-and-umbilicus)). When the read publishes, run `./run.sh serve` and open <http://localhost:8765/sheets/index.html>. The viewer can open pages and tile packs from earlier runs directly.
+Use the scan ID from `catalog` and a hand-verified curl. Curl is `1` when radius grows with `atan2(y − cy, x − cx)`, or `-1` when it shrinks. Slab planning uses the published m7 mask at scan resolutions of 7.5–10.0 µm. A custom surface Zarr can be supplied to `plan --m7 URL`. Level mode works directly from CT. All three require an umbilicus. [Curl and centerlines](unroll/winding/README.md#curl-and-umbilicus)
 
 Run `./run.sh setup spots` before using the spot tools that need DuckDB.
 
@@ -142,13 +137,9 @@ development packages through Homebrew on macOS or APT when run as root on Linux.
 On Linux, install the CUDA toolkit and cuDNN before setup. Set `CUDA_HOME` if your
 CUDA toolkit is outside `/usr/local/cuda`.
 
-`unwrap` runs trace 1.5 in the foreground and resumes finished trace units. Add `--queue` to schedule the whole run on
-the job board in one command (recommended on a Mac; or offload slab tracing with `./run.sh unroll SCROLL SCAN colab SESSION`
-and stitch/read locally). After a failed read, `./run.sh unwrap --queue --from read SCROLL:SCAN` resumes reading and
-publication while keeping the earlier stages. Add `--rotate180` when the strip needs turning. See the
-[`unroll` stages](unroll/README.md) for individual commands. Run
-`./run.sh level PHerc0826:SCAN` instead for level 1.1; on a Mac it queues its stages on the board. A whole read can
-download several hundred gigabytes of CT. `HERCULEX_DATA` moves the data folders to another drive.
+`./run.sh unwrap --mode m7 --queue SCROLL:SCAN` schedules the default slab pipeline on the Apple board. Select `atlas` for Atlas-mini-h or `level` for the level fit. `--from read` resumes at ink inference. `--rotate180` turns a slab-based layout. A whole read can download several hundred gigabytes of CT. Set `HERCULEX_DATA` to place the data on another drive. [Stages and settings](unroll/README.md)
+
+After `layout` and `root`, `./run.sh unroll --mode atlas SCROLL SCAN preview-page` publishes the full strip sampled from the CT atlas. Start `./run.sh serve` and open <http://localhost:8765/sheets/index.html>.
 
 ## Use the viewer
 
@@ -188,8 +179,7 @@ Ask it to unwrap a scroll, then circle places in the viewer and ask it to rebuil
 
 ```text
 scans/            the scan catalog of the open data and byte-range fetches of CT
-unroll/           default trace 1.5 pipeline: trace, stitch, strip layout, preview and shared-stage adapters
-level/            level 1.1 pipeline: sheet detection, exact winding fit, pieces and layout
+unroll/           Trace modes, surface predictors, winding fits, stitching, strip layout and CT preview
 sampling/         layer stacks along each piece's normals, and the written face
 ink/              ink stage, Reader v3 / Reader-PU native readers, Studio PyTorch worker & native CUDA engine, and model registry
 viewer/           tile pyramids, the viewer, the start page and the local server

@@ -15,7 +15,7 @@ typedef enum { QOS_CLASS_USER_INITIATED = 0x19 } qos_class_t;
 dispatch_queue_t dispatch_get_global_queue(long identifier, unsigned long flags);
 void dispatch_apply_f(size_t iterations, dispatch_queue_t queue, void *context, void (*run)(void *, size_t));
 EOF
-level=level/level
+level=unroll/winding
 for source in level_solver.c patch_agglomeration.c piece_kernels.c; do
     for lane in apple cuda; do
         if [ "$lane" = apple ]; then

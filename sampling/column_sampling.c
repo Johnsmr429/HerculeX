@@ -130,7 +130,7 @@ static double *read_raw_mesh(const char *folder, uint32_t *w, uint32_t *h, int *
 #ifdef HX_MESH_BRIDGE
 #include "fibre_kernels.c"
 #define HX_MESH_RELAX_ONLY
-#include "../level/level/sheet_flattening.c"
+#include "../unroll/winding/sheet_flattening.c"
 
 enum { BRIDGE = 8, GAUSS_RADIUS = 16, RELAXATIONS = 40 };
 

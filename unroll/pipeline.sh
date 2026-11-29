@@ -3,7 +3,7 @@ set -euo pipefail
 export OMP_WAIT_POLICY=${OMP_WAIT_POLICY:-PASSIVE}
 here=$(cd "$(dirname "$0")" && pwd)
 hx=$here
-until [ -x "$hx/run.sh" ] && [ -d "$hx/level/level" ]; do
+until [ -x "$hx/run.sh" ] && [ -d "$hx/unroll/winding" ]; do
     if [ "$hx" = / ]; then
         echo "$0: not inside a HerculeX checkout" >&2
         exit 1
@@ -13,20 +13,24 @@ done
 
 usage() {
     cat >&2 <<'EOF'
-Usage: ./run.sh unroll SCROLL SCAN STAGE [ARGS]
+Usage: ./run.sh unroll [--mode level|m7|atlas] SCROLL SCAN STAGE [ARGS]
   plan [--m7 URL]            keep the scan's umbilicus, write its settings, papyrus mask and unit plan
   trace [UNIT...]            trace each unit on this machine, in z order (every unit by default)
   colab SESSION [UNIT...]    trace the units on a Colab box
   colab-fetch SESSION        pull the box's finished unit graphs
   stitch [--partial] [OPTION...]  stitch planned units; --partial permits missing unit graphs
-  layout [OPTION...]         lay the pieces out as one strip; options go to layout.py
+  layout [OPTION...]         lay the pieces out as one strip; native layout by default
   preview [--rotate180]      draw the strip from the CT atlas, without an ink read
+  preview-page               publish the complete strip sampled from the CT atlas
   root [--rotate180]         write a HerculeX outputs root with band units and the layout
   read [UNITS]               read the ink on this machine, every band or the named ones
   page                       compose the page and add its card to the start page
+  fit UNIT                   fit one detected row unit in level mode
+  benchmark [--fixture-only]  verify CUDA seams and time a full prepared scroll
+  atlas-engine [OPTIONS]     calibrate, build and verify a TensorRT engine
   all [--from STAGE] [--rotate180]  run plan, trace, stitch, layout, root, read and page
   queue [--from STAGE] [--rotate180]  queue those stages on the job board with dependencies
-Settings: UNROLL_WORK, UNROLL_RUNS, UNROLL_INK, UNROLL_PAGE, UNROLL_SURFACE, UNROLL_SET, UNROLL_ANCHOR,
+Settings: UNROLL_MODE (level, m7 or atlas), UNROLL_WORK, UNROLL_RUNS, UNROLL_INK, UNROLL_PAGE, UNROLL_SURFACE, UNROLL_SET, UNROLL_ANCHOR,
 UNROLL_TRACE_ARGS (README.md).
 EOF
     exit "${1:-2}"
@@ -45,6 +49,32 @@ library=$(./run.sh paths library)
 outputs=$(./run.sh paths outputs)
 export UNROLL_WORK=${UNROLL_WORK:-$library/cache/unroll/$scroll-$scan}
 work=$UNROLL_WORK
+case "${UNROLL_MODE:-m7}" in
+    atlas)
+        export UNROLL_SET=${UNROLL_SET:-atlas-mini-h}
+        export UNROLL_RUNS=${UNROLL_RUNS:-$outputs/runs/unroll/$scroll-$scan-atlas-mini-h}
+        export UNROLL_PAGE=${UNROLL_PAGE:-sheet-$scroll-$scan-trace-atlas-mini-h}
+        ;;
+    level) export HERCULEX_INK_MODEL=${UNROLL_INK:-${HERCULEX_INK_MODEL:-reader-v3}} ;;
+    m7)
+        case "${UNROLL_M7_SOURCE:-published}" in
+            ct)
+                export UNROLL_SET=${UNROLL_SET:-m7-ct}
+                export UNROLL_RUNS=${UNROLL_RUNS:-$outputs/runs/unroll/$scroll-$scan-m7-ct}
+                export UNROLL_PAGE=${UNROLL_PAGE:-sheet-$scroll-$scan-trace-m7-ct}
+                ;;
+            published) ;;
+            *)
+                echo "Unknown m7 source: $UNROLL_M7_SOURCE" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        echo "Unknown Trace mode: $UNROLL_MODE" >&2
+        exit 2
+        ;;
+esac
 units_dir=$work${UNROLL_SET:+/sets/$UNROLL_SET}
 runs=${UNROLL_RUNS:-$outputs/runs/unroll/$scroll-$scan}
 model=${UNROLL_INK:-reader-v3}
@@ -66,12 +96,16 @@ unit_names() {
 
 build() {
     local bin newer
-    for bin in runtime/bin/unroll-trace runtime/bin/unroll-stitch; do
+    local targets=(runtime/bin/unroll-trace runtime/bin/unroll-stitch runtime/bin/unroll-layout runtime/bin/libatlas-ct.so)
+    if [ "$(uname)" != Darwin ] && command -v nvcc >/dev/null 2>&1; then
+        targets+=(runtime/bin/libunroll-stream.so)
+    fi
+    for bin in "${targets[@]}"; do
         newer=""
         if [ -x "$bin" ]; then
-            newer=$(find "$here" level/level/level_solver.c level/level/sheet_flattening.c \
-                level/level/scroll_axis.c level/level/threads_apple level/level/threads_cuda \
-                \( -name '*.c' -o -name '*.h' -o -name '*.cu' -o -name build.sh \) -newer "$bin" -type f -print -quit)
+            newer=$(find "$here" base.h runner/compiler_cuda/targets.sh unroll/winding/level_device.h unroll/winding/level_solver.c unroll/winding/sheet_flattening.c \
+                unroll/winding/scroll_axis.c unroll/winding/threads_apple unroll/winding/threads_cuda \
+                \( -name '*.c' -o -name '*.h' -o -name '*.cu' -o -name '*.metal' -o -name '*.m' -o -name build.sh -o -name targets.sh \) -newer "$bin" -type f -print -quit)
         fi
         if [ ! -x "$bin" ] || [ -n "$newer" ]; then
             "$here/build.sh"
@@ -82,7 +116,7 @@ build() {
 
 plan() {
     mkdir -p "$work"
-    ./run.sh level.level.run_levels ready "$scroll" "$scan"
+    ./run.sh unroll.winding.run_levels ready "$scroll" "$scan"
     python3 -I "$here/config.py" "$scroll" "$scan" --out "$work" "$@"
     if [ ! -s "$work/units_plan.json" ]; then
         python3 -I "$here/plan.py" --m7-url "$(setting m7_url)" --out "$work"
@@ -95,7 +129,38 @@ trace() {
         read -r -a names <<<"$(unit_names)"
     fi
     build
-    "$here/units.sh" "${names[@]}"
+    local predictor=${UNROLL_MODE:-m7} io=${UNROLL_TRACE_IO:-auto}
+    local lane=cuda
+    if [ "$(uname)" = Darwin ]; then
+        lane=apple
+    fi
+    local producer=$here/atlas_cuda/stream.py
+    case "$io" in auto | file | stream) ;; *)
+        echo "Unknown UNROLL_TRACE_IO: $io" >&2
+        return 2
+        ;;
+    esac
+    if [ "$io" = auto ] && [ "$predictor" = m7 ] && [ "${UNROLL_M7_SOURCE:-published}" = published ] && [ "$lane" = cuda ] && [ -f "$producer" ] && [ -f runtime/bin/libunroll-stream.so ] && [ "${UNROLL_ANCHOR:-0}" = 0 ]; then
+        case " ${UNROLL_TRACE_ARGS:-} " in
+            *" --no-device "* | *" --no-cuda "* | *" --no-cuda-graph "* | *" --no-cuda-crest "* | *" --tile-"* | *" --stride "*) io="file" ;;
+            *) io=stream ;;
+        esac
+    fi
+    if [ "$lane" = apple ] || { [ "${UNROLL_M7_SOURCE:-}" = ct ] && [ "$predictor" = m7 ]; }; then
+        if [ "$io" = stream ]; then
+            echo "This predictor uses file input on $lane." >&2
+            return 2
+        fi
+        python3 -I "$here/units.py" "${names[@]}"
+    elif [ "$predictor" = atlas ] || [ "$io" = stream ]; then
+        if [ ! -f "$producer" ]; then
+            echo "Surface streaming is unavailable on the $lane lane." >&2
+            return 1
+        fi
+        python3 "$producer" --predictor "${predictor/atlas/atlas-mini-h}" --work "$work" --set-dir "$units_dir" --catalog "$library/catalog/metadata.json" "${names[@]}"
+    else
+        python3 -I "$here/units.py" "${names[@]}"
+    fi
 }
 
 colab() {
@@ -145,17 +210,20 @@ for u in json.load(open(sys.argv[1])):
     fi
     dims=$(python3 -I -c 'import numpy, sys; print(",".join(str(int(v)) for v in numpy.load(sys.argv[1])["shape"]))' \
         "$work/papyrus_mask_L4.npz")
-    mkdir -p "$runs"
-    rm -rf "$runs/pieces"
     build
-    runtime/bin/unroll-stitch "${args[@]}" --axis "$work/axis.json" --mask "$work/papyrus_mask_L4.u8" \
+    ./run.sh runner.build_stage "$runs/pieces" runtime/bin/unroll-stitch "${args[@]}" --axis "$work/axis.json" --mask "$work/papyrus_mask_L4.u8" \
         --mask-dims "$dims" --sample "$scroll" --scan "$scan" --curl "$(setting curl)" --stride 8 \
         --voxel "$(setting voxel_um)" --min-nodes 400 --neighbours 4 --neighbours-trust \
-        ${options[@]+"${options[@]}"} --out "$runs/pieces"
+        ${options[@]+"${options[@]}"} --out
 }
 
 layout() {
-    python3 -I "$here/layout.py" --pieces "$runs/pieces" --out "$runs/layout" --axis "$work/axis.json" \
+    local engine=(python3 -I "$here/layout.py")
+    if [ "${UNROLL_LAYOUT:-native}" = native ]; then
+        build
+        engine=(runtime/bin/unroll-layout)
+    fi
+    "${engine[@]}" --pieces "$runs/pieces" --out "$runs/layout" --axis "$work/axis.json" \
         --consensus-rounds 2 --consensus-min 2.5 --consensus-frac 0 --joint-radius 48 --joint-contacts 10 \
         --pack-mm 60 --pack-tolerance 0.2 "$@"
 }
@@ -172,8 +240,15 @@ preview() {
         echo "no CT atlas of $scroll $scan: run ./run.sh scans.transfer.fetch_atlas \"$library/raw/$scroll/atlas_75\"" >&2
         exit 1
     fi
+    local target=(--out "$runs/layout/preview")
+    if [ "$stage" = preview-page ]; then
+        local surface=${UNROLL_MODE:-m7}
+        if [ "$surface" = atlas ]; then surface="atlas-mini-h"; fi
+        if [ "$surface" = m7 ] && [ "${UNROLL_M7_SOURCE:-}" = ct ]; then surface=m7-ct; fi
+        target=(--page --root-layout "$runs/root/$level/sheet/layout.json" --outputs "$outputs" --mode "$surface")
+    fi
     python3 -I "$here/preview.py" --pieces "$runs/pieces" --layout "$runs/layout/scroll_layout.json" \
-        --atlas "$atlas" --out "$runs/layout/preview" "$@"
+        --atlas "$atlas" "${target[@]}" "$@"
 }
 
 root() {
@@ -181,10 +256,9 @@ root() {
     if [ -f "$work/axis-source.json" ]; then
         source=(--axis-source "$work/axis-source.json")
     fi
-    rm -rf "$runs/root"
-    python3 -I "$here/root.py" --pieces "$runs/pieces" --layout "$runs/layout/scroll_layout.json" \
-        --root "$runs/root" --scroll "$scroll" --scan "$scan" --axis "$work/axis.json" ${source[@]+"${source[@]}"} \
-        --curl "$(setting curl)" --shape "$(setting shape)" "$@"
+    ./run.sh runner.build_stage "$runs/root" python3 -I "$here/root.py" --pieces "$runs/pieces" --layout "$runs/layout/scroll_layout.json" \
+        --scroll "$scroll" --scan "$scan" --axis "$work/axis.json" ${source[@]+"${source[@]}"} \
+        --curl "$(setting curl)" --shape "$(setting shape)" "$@" --root
 }
 
 read_ink() {
@@ -212,13 +286,13 @@ page() {
         return 1
     fi
     ln -sfn "$folder" "$outputs/website/sheets/$name"
-    ./run.sh card "$name" "$scroll" --fit "trace 1.5" --surface \
+    ./run.sh card "$name" "$scroll" --fit "trace 1.6" --surface \
         "${UNROLL_SURFACE:-curl $(printf '%+d' "$(setting curl)")}"
 }
 
 all() {
     local mode=$1 from=plan rotate=0 found=0 step previous="" job prefix memory cores
-    local options=() settings=() resources=() after=() key
+    local options=() settings=() resources=() after=() key steps=(plan trace stitch layout root read page)
     shift
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -236,11 +310,23 @@ all() {
     if [ "$rotate" -eq 1 ]; then
         options=(--rotate180)
     fi
+    if [ "${UNROLL_MODE:-m7}" = level ]; then
+        [ "$rotate" -eq 0 ] && [ "$from" != root ] || usage
+        if [ "$from" = plan ]; then
+            if [ "$mode" = queue ] || [ "$(uname)" != Darwin ]; then
+                ./run.sh unroll.level_schedule "$scroll:$scan"
+            else
+                ./run.sh unroll.level_pipeline run all "$scroll" --scan "$scan"
+            fi
+            return
+        fi
+        steps=(plan trace stitch layout read page)
+    fi
     prefix=unroll-$scroll-$scan-$(date +%s)-$$
     while IFS= read -r key; do
         case "$key" in
             HERCULEX_NATIVE_BIN) ;;
-            HERCULEX_* | UNROLL_* | OMP_* | STITCH_* | PATH)
+            ATLAS_* | PYTHONPATH | HERCULEX_* | UNROLL_* | OMP_* | STITCH_* | PATH)
                 settings+=("$key=${!key}")
                 ;;
         esac
@@ -248,14 +334,11 @@ all() {
     settings+=("HERCULEX_LIBRARY=$library" "HERCULEX_OUTPUTS=$outputs" "UNROLL_RUNS=$runs" "UNROLL_INK=$model"
         "UNROLL_SET=${UNROLL_SET:-}" "UNROLL_PAGE=${UNROLL_PAGE:-}" "UNROLL_SURFACE=${UNROLL_SURFACE:-}"
         "UNROLL_ANCHOR=${UNROLL_ANCHOR:-0}" "UNROLL_TRACE_ARGS=${UNROLL_TRACE_ARGS:-}")
-    local online_cpus work_cores read_cores is_linux=0
+    local online_cpus work_cores read_cores
     online_cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)
     work_cores=$((online_cpus > 3 ? online_cpus - 2 : 1))
     read_cores=$((online_cpus > 2 ? online_cpus - 1 : 1))
-    if [ "$(uname)" != Darwin ]; then
-        is_linux=1
-    fi
-    for step in plan trace stitch layout root read page; do
+    for step in "${steps[@]}"; do
         if [ "$step" = "$from" ]; then
             found=1
         fi
@@ -269,17 +352,13 @@ all() {
                 trace)
                     memory=6
                     cores=$work_cores
-                    resources=(--link)
-                    if [ "$is_linux" -eq 1 ]; then
-                        resources+=(--gpu)
-                    fi
+                    resources=(--link --gpu)
+                    if [ "${UNROLL_MODE:-m7}" = atlas ] || [ "${UNROLL_M7_SOURCE:-}" = ct ]; then memory=9; fi
                     ;;
                 stitch)
                     memory=10
                     cores=$work_cores
-                    if [ "$is_linux" -eq 1 ]; then
-                        resources+=(--gpu)
-                    fi
+                    resources=(--gpu)
                     ;;
                 layout)
                     memory=10
@@ -311,8 +390,8 @@ all() {
         else
             case "$step" in
                 root) root ${options[@]+"${options[@]}"} ;;
-                read) read_ink "" ;;
-                *) "$step" ;;
+                read) run_stage read ;;
+                *) run_stage "$step" ;;
             esac
         fi
     done
@@ -321,17 +400,58 @@ all() {
     fi
 }
 
-case "$stage" in
-    plan) plan "$@" ;;
-    trace) trace "$@" ;;
-    colab) colab "$@" ;;
-    colab-fetch) "$here/colab/graphs.sh" "$@" ;;
-    stitch) stitch "$@" ;;
-    layout) layout "$@" ;;
-    preview) preview "$@" ;;
-    root) root "$@" ;;
-    read) read_ink "${1:-}" ;;
-    page) page ;;
-    all | queue) all "$stage" "$@" ;;
-    *) usage ;;
-esac
+run_stage() {
+    local stage=$1
+    shift
+    if [ "${UNROLL_MODE:-m7}" = level ]; then
+        case "$stage" in
+            plan)
+                ./run.sh unroll.winding.run_levels ready "$scroll" "$scan" "$@"
+                return
+                ;;
+            fit)
+                [ "$#" -eq 1 ] || usage
+                ./run.sh unroll.winding.run_levels unit "$scroll" "$1" "$scan"
+                return
+                ;;
+            trace | sheets) stage=sheets ;;
+            stitch | pieces) stage=pieces ;;
+            read) stage=ink ;;
+            page) stage=sheet ;;
+            layout | fetch | ink | sheet) ;;
+            all | queue)
+                all "$stage" "$@"
+                return
+                ;;
+            *) usage ;;
+        esac
+        ./run.sh unroll.level_pipeline run "$stage" "$scroll" --scan "$scan" "$@"
+        return
+    fi
+    if [[ "$stage" == colab* ]] && { [ "${UNROLL_MODE:-m7}" != m7 ] || [ "${UNROLL_M7_SOURCE:-published}" != published ]; }; then
+        echo "The Colab worker reads published m7. Run CT predictors on the native lane." >&2
+        return 2
+    fi
+    case "$stage" in
+        build) build ;;
+        benchmark) python3 "$here/atlas_cuda/benchmark.py" "$scroll" "$scan" "$@" ;;
+        m7-predict | atlas-predict) "$here/predict.sh" "${stage%-predict}" "$@" ;;
+        atlas-export) python3 "$here/atlas_apple/export.py" "$@" ;;
+        atlas-engine) python3 "$here/atlas_cuda/build_engine.py" "$@" ;;
+        plan) plan "$@" ;;
+        trace) trace "$@" ;;
+        colab) colab "$@" ;;
+        colab-fetch) "$here/colab/graphs.sh" "$@" ;;
+        stitch) stitch "$@" ;;
+        layout) layout "$@" ;;
+        preview | preview-page) preview "$@" ;;
+        root) root "$@" ;;
+        read) read_ink "${1:-}" ;;
+        page) page ;;
+        all | queue) all "$stage" "$@" ;;
+        *) usage ;;
+    esac
+
+}
+
+run_stage "$stage" "$@"

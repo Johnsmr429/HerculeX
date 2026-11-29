@@ -18,7 +18,7 @@ static int skipped(const FTSENT *entry) {
     if (entry->fts_level == 2 && !strcmp(entry->fts_parent->fts_name, "data")) {
         return strcmp(name, "catalog") != 0;
     }
-    const char *skip[] = {"runtime", "ports", "ideas", "backups", "tests", "node_modules", ".git"};
+    const char *skip[] = {"runtime", "ports", "backups", "tests", "node_modules", ".git"};
     for (size_t k = 0; k < sizeof(skip) / sizeof(*skip); k++) {
         if (strcmp(name, skip[k]) == 0)
             return 1;

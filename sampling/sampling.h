@@ -2,6 +2,8 @@
 #include <arm_neon.h>
 #endif
 
+#include "stack_backend.h"
+
 #define LAYERS 31
 #define SAMPLE_TILE 128
 #define NORMAL_UM 225.0
@@ -854,7 +856,8 @@ typedef struct {
     u8 *cube;
 } Stack;
 
-Stack flatten(Arena *a, Readable *r, int turn, const Bricks *store, int layers) {
+static Stack flatten_backend(Arena *a, Readable *r, int turn, const Bricks *store, int layers,
+    const HxStackBackend *backend, void *device) {
     Surface *e = &r->margined;
     f32 *grid = column_grid(r, turn);
     Flatten f = {.store = store, .grid = grid, .h = e->h, .w = e->w, .layers = layers};
@@ -865,9 +868,19 @@ Stack flatten(Arena *a, Readable *r, int turn, const Bricks *store, int layers) 
     f.stack = pushz(a, (i64)layers * f.height * f.width);
     i64 tiles =
         ((f.height + SAMPLE_TILE - 1) / SAMPLE_TILE) * ((f.width + SAMPLE_TILE - 1) / SAMPLE_TILE);
-    parallel(tiles, cores(), flatten_tile, &f);
+    if (backend) {
+        HxStackGrid mesh = {grid, e->h, e->w, e->stride, layers, f.stack};
+        need(!backend->sample(device, &mesh), "device depth sampling failed");
+    } else {
+        parallel(tiles, cores(), flatten_tile, &f);
+    }
+
     free(grid);
     return (Stack){layers, f.height, f.width, f.stack};
+}
+
+Stack flatten(Arena *a, Readable *r, int turn, const Bricks *store, int layers) {
+    return flatten_backend(a, r, turn, store, layers, NULL, NULL);
 }
 
 void include(i32 *range, i32 first, i32 last) {
