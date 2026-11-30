@@ -109,6 +109,20 @@ def claim_one(argv, tries=3):
     raise SystemExit(f"claim: spots.claim failed {tries} times on {argv[0]}")
 
 
+def context_one(run_folder, folder, reader_name, side, out, mirror, turn, label):
+    """claim_context.png beside the claim (spots.context, in its own process like the claim); a failure is printed and
+    leaves the claim's own files as they are."""
+    import os
+
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(HERE), os.environ.get("PYTHONPATH")])))
+    argv = [str(run_folder), str(folder), "--reader", reader_name, "--side", side, "--out", str(out), "--face", label]
+    argv += ["--mirror"] if mirror else []
+    argv += ["--turn", str(turn)] if turn else []
+    done = subprocess.run([sys.executable, "-m", "spots.context", *argv], cwd=HERE, env=env, check=False)
+    if done.returncode != 0:
+        print("claim: no context image for", folder.name, out.name, flush=True)
+
+
 def ready(name):
     """Fetch a public reader's weights (pinned URL + sha256) when this library doesn't hold them yet."""
     from spots import readers
@@ -478,6 +492,8 @@ def run(run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, r
             )
             if not (out / "claim.json").exists():
                 claim_one([*argv, "--face", label + f"; {upright}" + (f"; surface {licence}" if licence else "")])
+            if folder and not circled and not (out / "claim_context.png").exists():
+                context_one(run_folder, folder, reader_name, r["side"], out, mirror, turn, label + f"; {upright}")
             sidecar = json.loads((out / "claim.json").read_text())
             faces.append(
                 {

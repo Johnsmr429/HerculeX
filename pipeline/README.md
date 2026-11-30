@@ -80,16 +80,21 @@ Base: built on HerculeX 90937f4, before v1.5. Our `.vcd3d.zarr` resolver fix was
 Check these in order, on brak's sheets, a HerculeX unwrap or any tifxyz of yours (`--surfaces PATH`), with your spot
 passed as `--spots`:
 
-1. **The control:** `OUT/control/CONTROL` must say PASS (known text read at AUC ≥ 0.85 through your machine's path). On
+1. **The context:** look at `claim_context.png` first. It shows the claim's reader over 5 × 5 cm round the 1 cm circle,
+   with the same display as `claim.png`, from the screen's own map. A real line of text continues past the circle; a blob
+   that stops at the circle's edge isn't a line. Grey with "surface ends here" is off the papyrus.
+   A HerculeX piece (`--surfaces hx`) is small, so its view is piece-limited and says so: for a wider view, run on brak's
+   sheets (`--surfaces brak`) or your own large tifxyz.
+2. **The control:** `OUT/control/CONTROL` must say PASS (known text read at AUC ≥ 0.85 through your machine's path). On
    FAIL, nothing else this machine draws means anything.
-2. **The other face:** the same spot read in the other stack order should read lower by 0.10. Real ink sits on one face;
+3. **The other face:** the same spot read in the other stack order should read lower by 0.10. Real ink sits on one face;
    noise and cracks show on both. This is the fastest real-versus-noise check (KLAVIS's reverse-face test).
    It's also why every spot is scored in both orders instead of one being guessed: on scroll segments, where both ends of
    the window are papyrus, the air-side texture rule in EconLearn's
    [villa PR #2748](https://github.com/ScrollPrize/villa/pull/2748) measured first-to-last texture ratios of 1.00 to 1.36
    (three segments from two scrolls) against its 2× bar, so it couldn't pick the depth order there.
-3. **The shuffle:** the depth-shuffled planes should read near blank. Ink that survives shuffling isn't layered ink.
-4. **The blanks:** your claim's raw p99 against the best random blank's (`raw_probability` in `claim.json`), with a 0.10
+4. **The shuffle:** the depth-shuffled planes should read near blank. Ink that survives shuffling isn't layered ink.
+5. **The blanks:** your claim's raw p99 against the best random blank's (`raw_probability` in `claim.json`), with a 0.10
    margin. This guards against noise on sparse sheets; it isn't proof of text. On a segment covered in writing,
    same-segment random windows aren't blank, so the margin can fail on real text: the PHerc0841 w00 known-text crop
    clears its own segment's best random window by only 0.004, against the 0.10 margin (the table under Blanks).
