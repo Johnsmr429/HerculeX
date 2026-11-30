@@ -26,6 +26,7 @@ Writes per-piece scan images and ink maps to `unwrapping/level/SCROLL/SCAN/faces
 | `HERCULEX_KEEP_STACKS` | `1` | Set to `0` to skip saving layer stacks. |
 | `HERCULEX_KEEP_BRICKS` | unset | Set to `1` to retain per-unit CT stores after reading. |
 | `HERCULEX_SAMPLERS` | `clamp(cores - 2, 1, 6)` | Number of CPU sampling worker threads (up to 6). |
+| `HERCULEX_INK_SCRATCH` | `data/library/cache/ink-scratch/` | Disk for temporary Reader buffers on Apple when a flattened piece is large relative to unified memory. Such bands keep up to two pieces in flight. |
 | `HERCULEX_FACES` | `level-0` (or `level-0-MODEL`) | Writes faces into `faces/NAME/` instead of the default path. |
 | `HERCULEX_UNITS` | all units | Comma-separated subset of units to read. |
 

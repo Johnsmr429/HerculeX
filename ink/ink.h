@@ -1,5 +1,16 @@
 #include <sys/statvfs.h>
 
+#ifdef __APPLE__
+#include "reading/buffers_apple/arena.h"
+#else
+static i64 ink_file_threshold(void) { return INT64_MAX; }
+
+static Arena ink_file_arena(const char *folder, size_t size) {
+    (void)folder;
+    return arena(size);
+}
+#endif
+
 #define TILE 512
 #define STEP 384
 #define DEPTH 17
@@ -1071,6 +1082,7 @@ typedef struct {
     char folder[PATH_MAX], out[PATH_MAX], unit[64];
     int piece, turn;
     f64 area;
+    i64 columns;
 } Job;
 
 char *beside(Arena *a, const char *out, const char *suffix) {
@@ -1102,7 +1114,15 @@ typedef struct {
     StudioReader *studio;
     const HxStackBackend *sampler;
     void *sample_cache;
+    const char *scratch;
+    i64 spill_columns;
 } Stage;
+
+static Arena piece_arena(Stage *g, const Job *j) {
+    if (g->scratch && j->columns >= g->spill_columns)
+        return ink_file_arena(g->scratch, 64 * GB);
+    return arena(64 * GB);
+}
 
 int read_by(Stage *g, json_object *side, int turn) {
     json_object *model = 0, *recorded = 0;
@@ -1202,7 +1222,7 @@ typedef struct {
 Piece *sample_piece(Stage *g, Job *j, const Bricks *store) {
     Piece *p = calloc(1, sizeof(Piece));
     p->job = j;
-    p->arena = arena(64 * GB);
+    p->arena = piece_arena(g, j);
     Arena *a = &p->arena;
     const char *record = beside(a, j->out, "-taught-side.json"),
                *layer0 = beside(a, j->out, "-layer0.png");
@@ -1240,7 +1260,7 @@ Piece *sample_piece(Stage *g, Job *j, const Bricks *store) {
     } else {
         json_object_put(side);
         side = 0;
-        Arena scratch = arena(a->size);
+        Arena scratch = piece_arena(g, j);
         Surface s = load_surface(&scratch, j->folder);
         Readable r = readable(&scratch, s, g->line, g->rows);
         Stack stack =
@@ -1430,7 +1450,7 @@ const char *write_ink_piece(const Stage *g, Piece *p) {
 typedef struct {
     Stage *g;
     Job *jobs;
-    int count, next, ahead, ready_count;
+    int count, next, ahead, limit, ready_count;
     const Bricks *store;
     Piece *ready[PIECES_AHEAD];
     pthread_mutex_t lock;
@@ -1452,7 +1472,7 @@ void *sampler_loop(void *context) {
     Samplers *s = context;
     for (;;) {
         pthread_mutex_lock(&s->lock);
-        while (s->ahead >= PIECES_AHEAD && s->next < s->count) {
+        while (s->ahead >= s->limit && s->next < s->count) {
             pthread_cond_wait(&s->room, &s->lock);
         }
         if (s->next >= s->count) {
@@ -1726,6 +1746,7 @@ static int prepare_ink_store(
     int ready = 1;
     if (!unknown) {
         printf("%s %s pieces %d fetched 0\n", g->sample, name, count);
+        fflush(stdout);
         goto finish;
     }
     i32 *touched = brick_ranges(a, g, jobs, count, &store);
@@ -1791,6 +1812,7 @@ static int prepare_ink_store(
     printf("%s %s pieces %d fetched %lld bricks, %.2f GiB, %.2f s planning and %.2f s transfer\n",
         g->sample, name, count, (long long)wanted, (f64)moved * plane / GB, planned_at - began,
         now() - planned_at);
+    fflush(stdout);
 finish:
     close_ink_store(&store);
     if (ready && store_lock) {
@@ -1981,9 +2003,9 @@ int ink_command(int argc, char **argv) {
         int done = exists(j->out) && exists(beside(&a, j->out, "-layer0.png")) &&
             ink_is_current(&g, j, &a);
         if (!done) {
+            j->columns = columns_of(&a, j);
+            widest = j->columns > widest ? j->columns : widest;
             jobs[left++] = *j;
-            i64 columns = columns_of(&a, j);
-            widest = columns > widest ? columns : widest;
         }
     }
     if (!left) {
@@ -1991,16 +2013,34 @@ int ink_command(int argc, char **argv) {
         return 0;
     }
     printf("%s %s: %d pieces queued\n", g.sample, g.scan, left);
+    g.spill_columns = ink_file_threshold();
+    int studio = !strcmp(g.model.backend, "studio");
+    Arena reader_files = {0};
+    if (!studio && widest >= g.spill_columns) {
+        const char *configured = env("HERCULEX_INK_SCRATCH", "");
+        g.scratch = *configured ? configured : fmt(&a, "%s/cache/ink-scratch", LIBRARY);
+        mkdirs(g.scratch);
+        struct statvfs disk;
+        need(!statvfs(g.scratch, &disk), "cannot check ink scratch at %s: %s", g.scratch,
+            strerror(errno));
+        u64 available = (u64)disk.f_bavail * disk.f_frsize, reserve = 4 * GB;
+        need(available > reserve && (u64)widest <= (available - reserve) / 128,
+            "ink scratch needs more free space at %s; set HERCULEX_INK_SCRATCH to another disk",
+            g.scratch);
+        reader_files = ink_file_arena(g.scratch, a.size);
+        printf("%s %s: using disk-backed Reader buffers at %s\n", g.sample, g.scan, g.scratch);
+    }
+    fflush(stdout);
     char *started = fmt(&a, "%s/sheet/reading.started", g.base);
     char *stamp = fmt(&a, "%.6f\n", now());
     write_file(started, stamp, strlen(stamp));
     InkFetch fetch;
     int end = ink_unit_end(jobs, 0, left);
     int fetching = start_ink_fetch(&fetch, &g, jobs, end, 0);
-    if (!strcmp(g.model.backend, "studio")) {
+    if (studio) {
         g.studio = studio_open(&a, g.model.weights);
     } else {
-        g.reader = reader_open(&a, g.model.weights, widest);
+        g.reader = reader_open(g.scratch ? &reader_files : &a, g.model.weights, widest);
     }
     int samplers_per_unit = sampler_count();
     for (int k = 0; k < left;) {
@@ -2034,13 +2074,20 @@ int ink_command(int argc, char **argv) {
                 "reference");
         }
 #endif
-        Samplers samplers = {.g = &g, .jobs = jobs + k, .count = end - k, .store = &store};
+        int limit = PIECES_AHEAD;
+        for (int i = k; g.scratch && i < end; i++)
+            if (jobs[i].columns >= g.spill_columns) {
+                limit = 2;
+                break;
+            }
+        Samplers samplers = {
+            .g = &g, .jobs = jobs + k, .count = end - k, .limit = limit, .store = &store};
         pthread_mutex_init(&samplers.lock, 0);
         pthread_cond_init(&samplers.ready_signal, 0);
         pthread_cond_init(&samplers.room, 0);
         pthread_t threads[PIECES_AHEAD];
         int workers = 0;
-        while (workers < samplers_per_unit && workers < samplers.count &&
+        while (workers < samplers_per_unit && workers < limit && workers < samplers.count &&
             !pthread_create(threads + workers, NULL, sampler_loop, &samplers)) {
             workers++;
         }
@@ -2105,10 +2152,13 @@ int ink_command(int argc, char **argv) {
         printf("%s %s ink %.2f s elapsed, %.2f s waiting for CT, %.2f s waiting for samples, "
                "%.2f s queueing reads, %.2f s settling reads, %.2f s writing pieces\n",
             g.sample, jobs[k].unit, now() - began, ct, waiting, reading, settling, writer.seconds);
+        fflush(stdout);
         a.used = unit_mark;
         k = end;
         end = next;
     }
+    if (reader_files.base)
+        munmap(reader_files.base, reader_files.size);
     return 0;
 }
 

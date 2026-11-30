@@ -14,6 +14,12 @@ int main(void) {
     }
     int shapes[2][2] = {{700, 900}, {300, 260}};
     Reader *r = reader_open(&a, weights, 700 * 900);
+#ifdef __APPLE__
+    Arena disk = ink_file_arena(env("TMPDIR", "/tmp"), 8 * GB);
+    Reader *comparison = reader_open(&disk, weights, 700 * 900);
+#else
+    Reader *comparison = r;
+#endif
     u64 state = 0x9e3779b97f4a7c15;
     for (int k = 0; k < 2; k++) {
         int h = shapes[k][0], w = shapes[k][1];
@@ -35,8 +41,14 @@ int main(void) {
         fix_stem(r, stack, h, w);
         ink_read(r, stack, h, w, first);
         f64 started = now();
-        fix_stem(r, stack, h, w);
-        ink_read(r, stack, h, w, second);
+        const u8 *other_stack = stack;
+#ifdef __APPLE__
+        u8 *copy = push(&disk, DEPTH * n);
+        memcpy(copy, stack, DEPTH * n);
+        other_stack = copy;
+#endif
+        fix_stem(comparison, other_stack, h, w);
+        ink_read(comparison, other_stack, h, w, second);
         f64 sum = 0, squares = 0;
         for (i64 i = 0; i < n; i++) {
             need(isfinite(first[i]) && first[i] >= 0 && first[i] <= 1, "%dx%d: value %g at %lld", h,
