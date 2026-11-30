@@ -13,7 +13,7 @@ done
 
 usage() {
     cat >&2 <<'EOF'
-Usage: ./run.sh unroll [--mode level|m7|atlas] SCROLL SCAN STAGE [ARGS]
+Usage: ./run.sh unroll [--mode level|m7] SCROLL SCAN STAGE [ARGS]
   plan [--m7 URL]            keep the scan's umbilicus, write its settings, papyrus mask and unit plan
   trace [UNIT...]            trace each unit on this machine, in z order (every unit by default)
   colab SESSION [UNIT...]    trace the units on a Colab box
@@ -26,11 +26,9 @@ Usage: ./run.sh unroll [--mode level|m7|atlas] SCROLL SCAN STAGE [ARGS]
   read [UNITS]               read the ink on this machine, every band or the named ones
   page                       compose the page and add its card to the start page
   fit UNIT                   fit one detected row unit in level mode
-  benchmark [--fixture-only]  verify CUDA seams and time a full prepared scroll
-  atlas-engine [OPTIONS]     calibrate, build and verify a TensorRT engine
   all [--from STAGE] [--rotate180]  run plan, trace, stitch, layout, root, read and page
   queue [--from STAGE] [--rotate180]  queue those stages on the job board with dependencies
-Settings: UNROLL_MODE (level, m7 or atlas), UNROLL_WORK, UNROLL_RUNS, UNROLL_INK, UNROLL_PAGE, UNROLL_SURFACE, UNROLL_SET, UNROLL_ANCHOR,
+Settings: UNROLL_MODE (level or m7), UNROLL_WORK, UNROLL_RUNS, UNROLL_INK, UNROLL_PAGE, UNROLL_SURFACE, UNROLL_SET, UNROLL_ANCHOR,
 UNROLL_TRACE_ARGS (README.md).
 EOF
     exit "${1:-2}"
@@ -50,11 +48,6 @@ outputs=$(./run.sh paths outputs)
 export UNROLL_WORK=${UNROLL_WORK:-$library/cache/unroll/$scroll-$scan}
 work=$UNROLL_WORK
 case "${UNROLL_MODE:-m7}" in
-    atlas)
-        export UNROLL_SET=${UNROLL_SET:-atlas-mini-h}
-        export UNROLL_RUNS=${UNROLL_RUNS:-$outputs/runs/unroll/$scroll-$scan-atlas-mini-h}
-        export UNROLL_PAGE=${UNROLL_PAGE:-sheet-$scroll-$scan-trace-atlas-mini-h}
-        ;;
     level) export HERCULEX_INK_MODEL=${UNROLL_INK:-${HERCULEX_INK_MODEL:-reader-v3}} ;;
     m7)
         case "${UNROLL_M7_SOURCE:-published}" in
@@ -134,7 +127,7 @@ trace() {
     if [ "$(uname)" = Darwin ]; then
         lane=apple
     fi
-    local producer=$here/atlas_cuda/stream.py
+    local producer=$here/m7_cuda/stream.py
     case "$io" in auto | file | stream) ;; *)
         echo "Unknown UNROLL_TRACE_IO: $io" >&2
         return 2
@@ -152,12 +145,12 @@ trace() {
             return 2
         fi
         python3 -I "$here/units.py" "${names[@]}"
-    elif [ "$predictor" = atlas ] || [ "$io" = stream ]; then
+    elif [ "$io" = stream ]; then
         if [ ! -f "$producer" ]; then
             echo "Surface streaming is unavailable on the $lane lane." >&2
             return 1
         fi
-        python3 "$producer" --predictor "${predictor/atlas/atlas-mini-h}" --work "$work" --set-dir "$units_dir" --catalog "$library/catalog/metadata.json" "${names[@]}"
+        python3 "$producer" --work "$work" --set-dir "$units_dir" "${names[@]}"
     else
         python3 -I "$here/units.py" "${names[@]}"
     fi
@@ -243,7 +236,6 @@ preview() {
     local target=(--out "$runs/layout/preview")
     if [ "$stage" = preview-page ]; then
         local surface=${UNROLL_MODE:-m7}
-        if [ "$surface" = atlas ]; then surface="atlas-mini-h"; fi
         if [ "$surface" = m7 ] && [ "${UNROLL_M7_SOURCE:-}" = ct ]; then surface=m7-ct; fi
         target=(--page --root-layout "$runs/root/$level/sheet/layout.json" --outputs "$outputs" --mode "$surface")
     fi
@@ -353,7 +345,7 @@ all() {
                     memory=6
                     cores=$work_cores
                     resources=(--link --gpu)
-                    if [ "${UNROLL_MODE:-m7}" = atlas ] || [ "${UNROLL_M7_SOURCE:-}" = ct ]; then memory=9; fi
+                    if [ "${UNROLL_M7_SOURCE:-}" = ct ]; then memory=9; fi
                     ;;
                 stitch)
                     memory=10
@@ -434,10 +426,7 @@ run_stage() {
     fi
     case "$stage" in
         build) build ;;
-        benchmark) python3 "$here/atlas_cuda/benchmark.py" "$scroll" "$scan" "$@" ;;
-        m7-predict | atlas-predict) "$here/predict.sh" "${stage%-predict}" "$@" ;;
-        atlas-export) python3 "$here/atlas_apple/export.py" "$@" ;;
-        atlas-engine) python3 "$here/atlas_cuda/build_engine.py" "$@" ;;
+        m7-predict) "$here/predict.sh" m7 "$@" ;;
         plan) plan "$@" ;;
         trace) trace "$@" ;;
         colab) colab "$@" ;;

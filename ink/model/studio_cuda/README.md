@@ -8,7 +8,7 @@ Zero-dependency native C11 + custom CUDA implementation of Jeff Chen's post-trai
 - `studio_safetensors.c` — Pure C11 `mmap` `.safetensors` parser for all 214 F32 tensors.
 - `studio_cuda.c` — CLI implementing `worker` (drop-in replacement for `ink/model/studio/worker.py`), `tiles`, `run`, and `bench`.
 - `studio_kernels.cu` — Custom FP16 Tensor Core MMA (`sm_75` `mma.sync.aligned.m16n8k8` and `sm_80+` `m16n8k16` + `cp.async`), hybrid 2D/3D Winograd transforms, and fused GroupNorm + SiLU + residual + Hann-blend kernels.
-- `build.sh` — Builds `studio_cuda` for the host GPU (`STUDIO_ARCH=sm_XX` optional).
+- `build.sh` — Builds `studio_cuda` for every supported target in the installed CUDA toolkit.
 - `verify.py` — Accuracy and latency harness comparing PyTorch (`DeepResidualUNet`) against `studio_cuda`.
 - `scroll1_comparison.png` — 1:1 side-by-side comparison on real Herculaneum Scroll 1 (`PHercParis4`, segment `20230827161847`, layers `24..39`, `16×512×512`).
 
@@ -37,7 +37,7 @@ All measurements use `studio_00500.safetensors` (`sha256: 474d0f4be9db7bd18a4a8c
 | `16×1024×1024` (289 tiles) | 187,066 ms | — | 36,119 ms | **13,490 ms** | **13.87×** | — | **2.68×** |
 | `16×2048×2048` (1,089 tiles) | ~698 s (est.) | — | ~136 s (est.) | **50,022 ms** | **~13.95×** | — | **~2.72×** |
 
-Note on `ink/model/studio/worker.py`: the `worker.py` column above measured the earlier BF16 default on Turing (`sm_75`) under PyTorch 2.14+cu130, where `torch.cuda.is_bf16_supported()` returned `True` via software BF16 emulation (5.07× slower and 9× noisier than `torch.float16`). `worker.py` now defaults to `torch.float16` on CUDA (configurable via `HERCULEX_PRECISION`); against native cuDNN `torch.float16`, `studio_cuda` is **2.68–2.69× faster** and **5.3× closer to FP32**.
+Note on `ink/model/studio/worker.py`: the `worker.py` column above measured the earlier BF16 default on Turing (`sm_75`) under PyTorch 2.14+cu130, where `torch.cuda.is_bf16_supported()` returned `True` via software BF16 emulation (5.07× slower and 9× noisier than `torch.float16`). Against native cuDNN `torch.float16`, `studio_cuda` is **2.68–2.69× faster** and **5.3× closer to FP32**.
 
 ### Scientific Output Equivalence vs True PyTorch FP32 (`PHercParis4`, `20230827161847`, `16×512×512`, 51,331 ink pixels `≥ 0.5`)
 

@@ -25,7 +25,7 @@ def run(names):
     if any(n not in plan or n != Path(n).name or n in (".", "..") for n in names):
         raise ValueError("unknown or invalid trace unit")
     model = os.getenv("UNROLL_MODE", "m7")
-    infer = model == "atlas" or os.getenv("UNROLL_M7_SOURCE") == "ct"
+    infer = os.getenv("UNROLL_M7_SOURCE") == "ct"
     trace = Path("runtime/bin/unroll-trace")
     fetch_args, predict_args = [], []
     trace_args = shlex.split(os.getenv("UNROLL_TRACE_ARGS", ""))
@@ -40,45 +40,20 @@ def run(names):
     ]
     if infer:
         library = Path(subprocess.check_output(["./run.sh", "paths", "library"], text=True).strip())
-        url = os.getenv("UNROLL_ATLAS_CT") or ct_url(library / "catalog/metadata.json", cfg)
+        url = ct_url(library / "catalog/metadata.json", cfg)
         fetch_args = ["--url", url, "--chunks-only"]
         lane = "apple" if sys.platform == "darwin" else "cuda"
         inputs += sorted((HERE / f"{model}_{lane}").glob("*.*")) + [
             HERE / "predict.sh",
             HERE / "volume_u8.h",
         ]
-        if model == "atlas":
-            weights = library / "weights/atlas"
-            inputs.extend(
-                [
-                    Path(
-                        os.getenv("UNROLL_ATLAS_WEIGHTS", weights / "atlas-mini-h-full.safetensors")
-                    ),
-                    Path(
-                        os.getenv("UNROLL_ATLAS_ROPE", weights / "atlas-mini-h-rope16.safetensors")
-                    ),
-                ]
-            )
-            dims = ",".join(map(str, np.load(work / "papyrus_mask_L4.npz")["shape"]))
-            predict_args = [
-                "--mask",
-                str(work / "papyrus_mask_L4.u8"),
-                "--mask-dims",
-                dims,
-                "--stride",
-                os.getenv("UNROLL_ATLAS_STRIDE", "120"),
-                "--batch",
-                os.getenv("UNROLL_ATLAS_BATCH", "2"),
+        inputs.extend(
+            [
+                HERE / "m7.h",
+                library / "weights/surface/m7.json",
+                library / "weights/surface/m7.safetensors",
             ]
-            inputs.append(work / "papyrus_mask_L4.u8")
-        else:
-            inputs.extend(
-                [
-                    HERE / "m7.h",
-                    library / "weights/surface/m7.json",
-                    library / "weights/surface/m7.safetensors",
-                ]
-            )
+        )
     signature = digest(inputs, [cfg, plan, model, fetch_args, predict_args, trace_args])
     failures = 0
     with (

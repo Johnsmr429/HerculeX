@@ -1,22 +1,10 @@
-import bisect
 import ctypes as ct
 import itertools
 import math
-from collections import Counter, defaultdict, deque
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
-
-
-def positions(begin, end, tile, step):
-    last = max(begin, end - tile)
-    return sorted(set(range(begin, last + 1, step)) | {last})
-
-
-def intersect(a, b):
-    return tuple(
-        (max(lo, l), min(hi, h)) for (lo, hi), (l, h) in zip(a, b, strict=True)
-    )
 
 
 def relative(box, origin):
@@ -43,40 +31,6 @@ def masked(mask, box):
             for (lo, hi), n in zip(box, mask.shape, strict=True)
         )
     ].any()
-
-
-class Schedule:
-    def __init__(self, units, shape, mask, tile, step, unit_grid):
-        self.requests = deque()
-        self.uses = defaultdict(deque)
-        self.tile = tile
-        domain = tuple((0, n) for n in shape)
-        enabled = {}
-        for unit in units:
-            limits = unit if unit_grid else domain
-            axes = [positions(lo, hi, tile, step) for lo, hi in limits]
-            for box in trace_tiles(unit):
-                keys = []
-                if masked(mask, box):
-                    axes_here = [
-                        axis[
-                            bisect.bisect_right(axis, lo - tile) : bisect.bisect_left(
-                                axis, hi
-                            )
-                        ]
-                        for axis, (lo, hi) in zip(axes, box, strict=True)
-                    ]
-                    for start in itertools.product(*axes_here):
-                        key = tuple(
-                            (s, min(s + tile, hi))
-                            for s, (_, hi) in zip(start, limits, strict=True)
-                        )
-                        if key not in enabled:
-                            enabled[key] = masked(mask, key)
-                        if enabled[key]:
-                            keys.append(key)
-                            self.uses[key].append(intersect(key, box))
-                self.requests.append((box, keys))
 
 
 def chunks_for(box, chunks):

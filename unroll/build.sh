@@ -42,7 +42,6 @@ else
         nvcc -O3 -Xcompiler -fPIC -fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/stitch_cuda/stitch_cuda.cu" -o "$outbin"/unroll-stitch.o
         nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/trace_cuda/edges_cuda.cu" -o "$outbin"/unroll-edges.o
         nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -I"$here" -c "$here/trace_cuda/rays_cuda.cu" -o "$outbin"/unroll-rays.o
-        nvcc -O3 -Xcompiler -fPIC --fmad=false ${arch[@]+"${arch[@]}"} -c "$here/atlas_cuda/blend.cu" -o "$outbin"/unroll-blend.o
         cuda_lib=$(dirname "$(dirname "$(command -v nvcc)")")/lib64
         if [ -f "$cuda_lib/libcudart_static.a" ]; then
             link=(-L"$cuda_lib" -lcudart_static -ldl -lrt -lpthread -lstdc++)
@@ -68,8 +67,8 @@ build "$here/trace.c" "$outbin"/unroll-trace ${trace_device[@]+"${trace_device[@
 build "$here/stitch.c" "$outbin"/unroll-stitch ${stitch_device[@]+"${stitch_device[@]}"}
 "${CC:-cc}" -std=gnu11 -O3 -ffp-contract=off "$host_parallel" -I"unroll/winding/$lane" \
     "${cflags[@]}" "$here/layout.c" unroll/winding/scroll_axis.c "${ldflags[@]}" -lm -o "$outbin"/unroll-layout
-if [ -f "$outbin/unroll-blend.o" ]; then
-    build "$here/trace.c" "$outbin"/libunroll-stream.so -shared -fPIC "${trace_device[@]}" "$outbin"/unroll-blend.o
+if [ "$(uname)" != Darwin ] && command -v nvcc >/dev/null 2>&1; then
+    build "$here/trace.c" "$outbin"/libunroll-stream.so -shared -fPIC "${trace_device[@]}"
 fi
 read -r -a ct_libs <<<"$(pkg-config --libs libcurl blosc zlib json-c)"
 "${CC:-cc}" -std=gnu11 -O3 -shared -fPIC "$host_parallel" -I"unroll/winding/$lane" \

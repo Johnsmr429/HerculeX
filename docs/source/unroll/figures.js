@@ -106,7 +106,7 @@ function hero() {
     const m = Math.max(a, b);
     [
       [a, C.violet, "trace 1.5", -44],
-      [b, C.soft, "level 1.1", 44],
+      [b, C.soft, "earlier direct CT", 44],
     ].forEach(([v, col, label, dx]) => {
       const h = Math.max((v / m) * HY, 2);
       el(g, "rect", {

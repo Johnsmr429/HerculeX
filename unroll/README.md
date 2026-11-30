@@ -1,14 +1,13 @@
 # unroll
 
-Trace 1.6 selects the surface with `./run.sh unwrap --mode level|m7|atlas`. `m7` is the default.
+Trace 1.6 selects the surface with `./run.sh unwrap --mode level|m7`. `m7` is the default.
 
 | Mode | Surface | Layout |
 | --- | --- | --- |
-| `level` | Structure-tensor sheet nodes from CT, exact integer winding fit | Seam joins and per-scan frame. [Level fit](LEVEL.md) |
+| `level` | Structure-tensor sheet nodes from CT, exact integer winding fit | Seam joins and per-scan frame. [Level mode](LEVEL.md) |
 | `m7` | Published m7 probabilities or native m7 inference from CT | Stitched slab graphs, one papyrus strip |
-| `atlas` | Atlas-mini-h band probabilities inferred from CT | Same slab graph and strip layout as m7 |
 
-The slab stages below apply to `m7` and `atlas`. The level fit uses the same selector and keeps its per-scan output layout. [Level stages](LEVEL.md)
+The slab stages below apply to `m7`. The level mode uses the same Trace selector and keeps its per-scan output layout. [Level stages](LEVEL.md)
 
 ## Prerequisites
 
@@ -19,7 +18,7 @@ Run commands from the repository root after `./run.sh setup`.
 | Scan catalog entry | `./run.sh catalog SCROLL` |
 | Hand-verified curl (`1` or `-1`) | `./run.sh curl SCROLL SCAN 1` (or `-1`) |
 | Umbilicus centerline | Automatic if the open-data catalog includes one (e.g., `PHerc0125`, `PHerc0826`); otherwise place centerlines in `records/umbilici/vesuvius-center-lines/` or provide `sheet/axis.json` (see [winding](winding/README.md#curl-and-umbilicus)) |
-| Surface prediction | Published `m7` Zarr for planning. Trace can read its probabilities or infer m7 or Atlas-mini-h from CT. |
+| Surface prediction | Published `m7` Zarr for planning. Trace can read its probabilities or infer m7 from CT. |
 | Slab scan voxel size | 7.5–10.0 µm (parameters are in voxels, tuned at 9.362 µm) |
 
 Software: Python 3 with `numpy`, `scipy`, and `pillow` (`blosc` is optional when `libblosc` is installed via `./run.sh setup`); `json-c` and `libtiff` via `pkg-config`. On Linux CUDA, `nvcc` 12+ and an NVIDIA GPU of compute capability 7.5+. For remote Colab tracing, the signed-in `colab` CLI.
@@ -44,7 +43,7 @@ Typical PHerc1545 (9.362 µm) footprint: ~21 GB unit graphs, ~3 GB stitched piec
 ## Pipeline stages
 
 ```text
-m7 or Atlas-mini-h surface probabilities
+m7 surface probabilities
   └─ plan    keep umbilicus, build L4 papyrus mask, plan 768-plane slabs (step 576, 192 overlap)
   └─ trace   extract 8-voxel surfels, cut forks, bridge gaps, solve turns (8 reweighted min-cuts)
   └─ stitch  match 192-slice seams, solve global windings + radial refine, cut & flatten tifxyz pieces
@@ -54,7 +53,7 @@ m7 or Atlas-mini-h surface probabilities
   └─ page    keep per-model face links, compose tiles, publish viewer page and start-page card
 ```
 
-Run a slab stage with `./run.sh unroll --mode m7|atlas SCROLL SCAN STAGE [ARGS]`. The timing column describes the earlier PHerc1545 run on M1 Pro except where another machine is named.
+Run a slab stage with `./run.sh unroll --mode m7 SCROLL SCAN STAGE [ARGS]`. The timing column describes the earlier PHerc1545 run on M1 Pro except where another machine is named.
 
 | Stage | Action | Main outputs | Typical time (PHerc1545) |
 | --- | --- | --- | --- |
@@ -80,11 +79,9 @@ Run a slab stage with `./run.sh unroll --mode m7|atlas SCROLL SCAN STAGE [ARGS]`
 | `UNROLL_WORK` | `data/library/cache/unroll/SCROLL-SCAN` | Work directory (plan, masks, unit graphs, logs). |
 | `UNROLL_RUNS` | `data/outputs/runs/unroll/SCROLL-SCAN` | Run directory (pieces, layout, HerculeX root, bricks, faces). |
 | `UNROLL_INK` | `reader-v3` | Ink model for `read` and `page` (see `./run.sh models`). |
-| `UNROLL_MODE` | `m7` | Select the same three modes as `--mode`. The command-line selector takes precedence. |
+| `UNROLL_MODE` | `m7` | Select `m7` or `level`. The command-line selector takes precedence. |
 | `UNROLL_M7_SOURCE` | `published` | Select `ct` to run native m7. Its graphs and runs use the `m7-ct` suffix. |
-| `HERCULEX_MLX_ROOT` | local MLX SDK | MLX C++ installation containing `include/mlx` and `lib/libmlx.dylib`. |
-| `UNROLL_TRACE_IO` | `auto` | CUDA accepts `stream` or `file` for published m7 and streams Atlas. Apple prefetches one slab ahead on the file path. |
-| `UNROLL_ATLAS_WEIGHTS` / `UNROLL_ATLAS_ENGINE` | unset | Atlas weights for the selected backend or a calibrated CUDA engine. [Weight formats](GPU_PIPELINE.md) |
+| `UNROLL_TRACE_IO` | `auto` | CUDA accepts `stream` or `file` for published m7. Apple prefetches one slab ahead on the file path. |
 | `UNROLL_LAYOUT` | `native` | Select `python` for the reference strip layout. |
 | `HERCULEX_STACK_SAMPLER` | `texture` on CUDA | Select `cpu` for reference trilinear depth sampling. |
 | `UNROLL_PAGE` | Level page name with `-level` → `-trace` | Viewer page name. |
@@ -102,7 +99,7 @@ Common tunable flags: `stitch --bridge N` (default `3` grid cells = 24 voxels), 
 ## Hardware lanes
 
 - **CUDA (Linux)** builds the architectures supported by the installed toolkit, including native 4090 and 5090 targets with CUDA 12.8. Trace uses GPU crests, tiled edges, patches, ray queries and resident winding solves. Each seeded draw reuses the same graph. Stitch flattens on GPU. Use `--require-device` for verification, or select individual CPU reference passes with `--no-cuda-crest`, `--no-cuda-graph`, `--no-cuda-patches` or `--no-cuda-flow`.
-- **Apple silicon** uses Metal for tile crests, seam and radial queries, bridges and row emission. The host solves windings and flattens meshes in double precision. MLX runs Atlas inference and MPSGraph runs native m7.
+- **Apple silicon** uses Metal for tile crests, seam and radial queries, bridges and row emission. The host solves windings and flattens meshes in double precision. MPSGraph runs native m7.
 - **Colab:** `colab/drive.sh up SESSION L4` provisions a GPU runtime instead of the default CPU High-RAM box; run `colab/keepalive.sh SESSION` to prevent idle GPU disconnects.
 
 ## Outputs and formats
@@ -132,7 +129,7 @@ Common tunable flags: `stitch --bridge N` (default `3` grid cells = 24 voxels), 
 | `pipeline.sh` | Orchestrates all `unroll` stages. |
 | `trace.c`, `trace_apple/`, `trace_cuda/` | Tiled crest extraction and slab graphs. |
 | `stitch.c`, `stitch_apple/`, `stitch_cuda/` | Inter-slab matching, winding reconciliation and surface emission. |
-| `m7_apple/`, `m7_cuda/`, `atlas_apple/`, `atlas_cuda/` | Native m7 and Atlas-mini-h inference backends. |
+| `m7_apple/`, `m7_cuda/` | Native m7 inference backends. |
 | `detection/`, `winding/`, `level_layout/` | CT detector, shared winding solver and level layout. |
 | `build.sh` | Builds the native executables, CT reader and CUDA streaming library. |
 | `config.py`, `plan.py`, `fetch.py`, `units.py` | Scan config, papyrus mask/unit planning, S3 slab fetch, and local trace loop. |

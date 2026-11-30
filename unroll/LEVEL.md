@@ -1,6 +1,6 @@
-# Level fit
+# Trace level mode
 
-`./run.sh unwrap --mode level SCROLL:SCAN` runs the level 1.1 fit. It turns CT voxels into sheet nodes, sheet nodes into
+`./run.sh unwrap --mode level SCROLL:SCAN` runs Trace 1.6 directly from CT. It turns CT voxels into sheet nodes, sheet nodes into
 single-sheet pieces, and pieces into one laid-out sheet using the exact winding-level fit.
 
 | Folder | Contents |
@@ -14,7 +14,7 @@ Run one stage with `./run.sh unroll --mode level SCROLL SCAN STAGE`. The level s
 
 ## Outputs
 
-The level fit stores each scan in `unwrapping/level/SCROLL/SCAN/` under the outputs root.
+The level mode stores each scan in `unwrapping/level/SCROLL/SCAN/` under the outputs root.
 
 | Path | Contents |
 | --- | --- |

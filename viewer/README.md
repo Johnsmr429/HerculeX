@@ -19,7 +19,7 @@ Stage 7 builds the local WebGL2 scroll viewer (`website/sheets/NAME/` in outputs
 ./run.sh viewer.survey_status SCROLL SCAN
 ./run.sh viewer.window_proposals SCROLL SCAN
 ./run.sh viewer.refresh_viewers                         # update viewer UI controls without recomposing tiles
-./run.sh unroll --mode atlas SCROLL SCAN preview-page      # publish the full rooted strip sampled from the CT atlas
+./run.sh unroll --mode m7 SCROLL SCAN preview-page         # publish the full rooted strip sampled from the CT atlas
 ./run.sh viewer.overview PAGE OUT.jpg [--width 2400]    # render whole sheet as one JPEG
 ./run.sh viewer.atlas_build everything|pages|bodies|renders|segment_maps|segment_scores|match_letters|letter_cards|letter_windows|fragments|compare|alphabet_examples
 ```

@@ -83,7 +83,7 @@ static void compose(const char *binary, const char *page, const char *surface) {
 static void registered_card_fixture(Arena *a, const char *binary, const char *output) {
     const char *page = "sheet-PHerc0000-fixture-level";
     const char *surface = "level, umbilicus (organisers), curl +1";
-    const char *fit = "level 1.1";
+    const char *fit = "trace 1.6";
     compose(binary, page, "level");
     pid_t pid = fork();
     need(pid >= 0, "could not fork card publisher");

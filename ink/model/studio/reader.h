@@ -4,6 +4,10 @@ typedef struct {
     i64 queued;
 } StudioReader;
 
+#ifndef STUDIO_WORKER
+#define STUDIO_WORKER ""
+#endif
+
 static void studio_transfer(FILE *stream, void *data, size_t size, int writing) {
     size_t done = 0;
     while (done < size) {
@@ -15,6 +19,9 @@ static void studio_transfer(FILE *stream, void *data, size_t size, int writing) 
 }
 
 static StudioReader *studio_open(Arena *a, const char *weights) {
+#ifndef __APPLE__
+    need(STUDIO_WORKER[0], "native Studio worker was not built");
+#endif
     int request[2], response[2];
     need(!pipe(request) && !pipe(response), "cannot open Studio worker pipes");
     pid_t child = fork();
@@ -26,15 +33,12 @@ static StudioReader *studio_open(Arena *a, const char *weights) {
         dup2(response[1], STDOUT_FILENO);
         close(request[0]);
         close(response[1]);
-        const char *bin = env("HERCULEX_STUDIO_BIN", "");
-        if (*bin) {
-            const char *batch = env("HERCULEX_STUDIO_BATCH", "8");
-            const char *mode = env("HERCULEX_STUDIO_MODE", "f444");
-            execlp(bin, bin, "worker", weights, "--batch", batch, "--mode", mode, NULL);
-            _exit(127);
-        }
-        const char *python = env("HERCULEX_PYTHON", "python3");
-        execlp(python, python, "-I", "ink/model/studio/worker.py", weights, NULL);
+#ifdef __APPLE__
+        execlp("python3", "python3", "-I", "ink/model/studio/worker.py", weights, NULL);
+#else
+        execl(STUDIO_WORKER, STUDIO_WORKER, "worker", weights, "--batch", "8", "--mode", "f444",
+            NULL);
+#endif
         _exit(127);
     }
     close(request[0]);

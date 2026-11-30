@@ -20,7 +20,7 @@ The `runner` package drives pipeline execution on either lane: a resource-aware 
 | `disk.c`, `memory_trace.c`, `speed.c` | Disk reclamation audit, peak RSS profiler, and fixed-workload benchmarks. |
 | `check.c`, `lint.c`, `modules.c`, `native_ports.c` | Test runner, formatter/linter driver, `./run.sh list` registry, and port launcher. |
 
-*(Level 1.1 stage orchestration lives in `unroll/level_pipeline.c` and `unroll/schedule_{apple,cuda}/`.)*
+*(Trace level-mode orchestration lives in `unroll/level_pipeline.c` and `unroll/schedule_{apple,cuda}/`.)*
 
 ## Commands and checks
 
@@ -33,9 +33,9 @@ The `runner` package drives pipeline execution on either lane: a resource-aware 
 ./run.sh check lint [--fix]                # format and lint C, CUDA, Python, shell, JS/HTML/CSS
 ```
 
-## Run a scroll (level 1.1)
+## Run Trace level mode
 
-Run `./run.sh level SCROLL[:SCAN]` from the repository root.
+Run `./run.sh unwrap --mode level SCROLL[:SCAN]` from the repository root.
 
 - **Apple lane:** Queues four dependent board jobs per scroll (`SCROLL-sheets`, `SCROLL-pieces`, `SCROLL-fetch`, `SCROLL-sheet`). `pieces` and `fetch` run concurrently after `sheets` finishes so CT downloads overlap CPU fitting.
 - **CUDA lane:** Runs all named scrolls in the foreground, writing logs to `runtime/logs/unwrap/`. One scroll runs sheet detection per GPU; a CPU fit pool processes detected units largest-first (1 fit per 3 cores and 8 GB RAM, up to 12 OpenMP threads); one ink read runs per GPU by default (`--reads-per-gpu N` overrides); two CPU publishers compose pages. Failed stages retry once.

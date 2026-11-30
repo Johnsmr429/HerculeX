@@ -8,8 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, "unroll/atlas_cuda")
-from benchmark import trace_fixture
+sys.path.insert(0, "unroll")
+from trace_fixture import trace_fixture
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)

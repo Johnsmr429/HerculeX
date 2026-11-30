@@ -138,7 +138,7 @@ static const char *site_fit(json_object *registered, const char *page) {
             return fit;
         }
     }
-    return strstr(page, "-trace") || strstr(page, "-v1.5") ? "trace 1.5" : "level 1.1";
+    return "trace 1.6";
 }
 
 static int site_prize_has(json_object *prizes, const char *name, const char *scroll) {

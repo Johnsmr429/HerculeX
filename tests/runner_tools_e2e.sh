@@ -90,7 +90,7 @@ EOF2
 chmod +x "$fixture/run.sh"
 cd "$fixture"
 result=0
-"$binary" level PHercA:1 PHercB:1 PHercC:1 >unwrap.log 2>&1 || result=$?
+"$binary" unroll.level_schedule PHercA:1 PHercB:1 PHercC:1 >unwrap.log 2>&1 || result=$?
 test "$result" -eq 2
 grep -Fq 'run_levels curl PHercB 1' unwrap.log
 grep -Fq 'umbilicus PHercC 1' unwrap.log

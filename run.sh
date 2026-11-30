@@ -4,8 +4,8 @@ cd "$(dirname "$0")"
 case "${1:-}" in
     "" | -h | --help)
         printf '%s\n' 'Usage: ./run.sh setup [native|lint|spots]' \
-            '       ./run.sh unwrap [--mode level|m7|atlas] [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...' \
-            '       ./run.sh unroll [--mode level|m7|atlas] SCROLL SCAN STAGE [ARGS]' \
+            '       ./run.sh unwrap [--mode level|m7] [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...' \
+            '       ./run.sh unroll [--mode level|m7] SCROLL SCAN STAGE [ARGS]' \
             '       ./run.sh MODULE [ARGS]' \
             '       ./run.sh list' '       ./run.sh board --help' \
             '       ./run.sh check [cpu|all|lint]' '       ./run.sh paths [data|library|outputs]' \
@@ -110,6 +110,45 @@ if [ "$1" = setup ] && [ "${2:-}" = lint ]; then
     done
     exit 0
 fi
+studio_build() {
+    local cc=$1 nvcc=$2 digest target object
+    local sources=(ink/model/studio_cuda/studio_safetensors.c ink/model/studio_cuda/studio_cuda.c
+        ink/model/studio_cuda/studio_kernels.cu ink/model/studio_cuda/studio_cuda.h)
+    local checksum=(sha256sum) arch=()
+    if ! command -v sha256sum >/dev/null; then
+        checksum=(shasum -a 256)
+    fi
+    while IFS= read -r target; do arch+=("$target"); done < <(sh runner/compiler_cuda/targets.sh "$nvcc")
+    [ "${#arch[@]}" -gt 0 ] || {
+        printf '%s\n' 'The installed CUDA compiler has no supported Studio target (sm_75 or newer).' >&2
+        exit 1
+    }
+    digest=$(
+        {
+            "${checksum[@]}" "${sources[@]}" runner/compiler_cuda/targets.sh
+            printf '%s\n' "$cc" "$nvcc" "${arch[@]}"
+        } | "${checksum[@]}" | cut -c1-16
+    )
+    studio_native=runtime/bin/studio-cuda-$digest
+    [ ! -x "$studio_native" ] || return
+    mkdir -p runtime/bin
+    (
+        local work objects=()
+        work=$(mktemp -d "$studio_native.XXXXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        for target in studio_safetensors studio_cuda; do
+            object="$work/$target.o"
+            "$cc" -std=c11 -O3 -Wall -Wextra -c "ink/model/studio_cuda/$target.c" -o "$object"
+            objects+=("$object")
+        done
+        object="$work/studio_kernels.o"
+        "$nvcc" "${arch[@]}" -O3 -std=c++17 -lineinfo --use_fast_math -c \
+            ink/model/studio_cuda/studio_kernels.cu -o "$object"
+        objects+=("$object")
+        "$nvcc" -O3 "${objects[@]}" -lm -o "$work/studio-cuda"
+        mv -f "$work/studio-cuda" "$studio_native"
+    )
+}
 native_build() {
     local entry=${1:-herculex.c} name
     name=$(basename "$entry" .c)
@@ -125,6 +164,7 @@ native_build() {
         viewer/sheet_tiles.c viewer/sheet_page.c viewer/refresh_viewers.c runner/review_check.c)
     local layout_sources=(unroll/level_layout/seams.c unroll/level_layout/packing.c unroll/level_layout/axis_fit.c)
     local cuda=() flags=() link=() includes=() package_args=() checksum=(sha256sum) digest pkg extra=()
+    local studio_native=""
     local cc=${CC:-cc} nvcc=${CUDA_HOME:+$CUDA_HOME/bin/nvcc}
     nvcc=${nvcc:-nvcc}
     local common=(-std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
@@ -149,6 +189,8 @@ native_build() {
         if [ "$entry" = herculex.c ]; then
             cuda+=(sampling/sample_cuda/stack.cu)
             common+=(-DHX_STACK_DEVICE)
+            studio_build "$cc" "$nvcc"
+            common+=("-DSTUDIO_WORKER=\"$PWD/$studio_native\"")
         fi
         libs+=(lapack blas)
         common+=(-Iunroll/winding/threads_cuda -fopenmp -ffunction-sections -fdata-sections)
@@ -279,16 +321,11 @@ case "$1" in
         fi
         ;;
 esac
-if { [ "$1" = unroll.winding.run_levels ] || [ "$1" = level.level.run_levels ] || [ "$1" = unwrapping.level.run_levels ]; } &&
-    [ -n "${HERCULEX_LEVEL_PROGRAM:-}" ]; then
+if [ "$1" = unroll.winding.run_levels ] && [ -n "${HERCULEX_LEVEL_PROGRAM:-}" ]; then
     shift
     exec "$HERCULEX_LEVEL_PROGRAM" "$@"
 fi
-if [ "$1" = level ]; then
-    shift
-    exec unroll/unwrap.sh unwrap --mode level --queue "$@"
-fi
-if [ "$1" = unwrap ] || [ "$1" = unroll ] || [ "$1" = unwrapping ]; then
+if [ "$1" = unwrap ] || [ "$1" = unroll ]; then
     exec unroll/unwrap.sh "$@"
 fi
 case "$1" in
@@ -297,7 +334,7 @@ case "$1" in
         runner.check | runner.lint | runner.build_stage | runner.keep_faces | \
         unroll.level_pipeline | unroll.level_schedule | unroll.detection.detect_nodes | unroll.winding.run_levels | unroll.winding.umbilicus | \
         unroll.level_layout.seams | unroll.level_layout.mosaic_layout | unroll.winding.scroll_layout | \
-        level.pipeline | runner.sheet_stage | level.unwrap | runner.pipeline | runner.unwrap | runner.job_board | runner.review_page | \
+        runner.sheet_stage | runner.pipeline | runner.unwrap | runner.job_board | runner.review_page | \
         storage.route_database | runner.timeline | timeline | runner.disk | disk | port | \
         scans.catalog.scan_choice | scans.catalog.scan_catalog | scans.catalog.product_inventory | \
         scans.catalog.server_inventory | \
@@ -325,10 +362,6 @@ case "$1" in
         calibration.bench.ridge | calibration.bench.qa | calibration.bench.v1_sources | \
         calibration.text.line_spectrum | calibration.text.readability_judge | \
         synthetic.* | \
-        level.detection.detect_nodes | level.level.run_levels | level.level.umbilicus | \
-        level.layout.seams | level.layout.mosaic_layout | level.level.scroll_layout | \
-        unwrapping.detection.detect_nodes | unwrapping.level.run_levels | unwrapping.level.umbilicus | \
-        unwrapping.layout.seams | unwrapping.layout.mosaic_layout | unwrapping.level.scroll_layout | \
         viewer.sheet_tiles | viewer.refresh_viewers | viewer.site_server | viewer.survey_status | \
         viewer.site_pages | viewer.panel_pages | viewer.overview | viewer.window_proposals | \
         viewer.mosaic_outline | viewer.atlas_build | \

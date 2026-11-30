@@ -20,8 +20,8 @@ Checkpoints install under `data/library/weights/ink/` and register in `data/libr
 
 - **Apple (`reader_apple/`):** Runs the 3D stem on Metal and the 2D body on Metal GPU, or dispatches full tiles to a matching compiled Core ML body in `data/library/weights/engine/` when installed.
 - **CUDA (`reader_cuda/`):** Runs the full Reader network natively with CUDA, cuBLAS, and cuDNN while CPU sampling workers prepare the next piece's normalization windows.
-- **Studio (`studio/`):** Persistent PyTorch worker (`worker.py`) speaking a binary `HXOK` stdin/stdout pipe (`reader.h`).
-- **Studio CUDA (`studio_cuda/`):** Standalone native C/CUDA FP16 Winograd Studio engine (`studio_cuda worker`, drop-in `HXOK` protocol replacement for `studio/worker.py`; see [`studio_cuda/README.md`](studio_cuda/README.md)).
+- **Studio Apple (`studio/`):** Folded MPS worker speaking the binary `HXOK` stdin/stdout protocol to `reader.h`.
+- **Studio CUDA (`studio_cuda/`):** Native C/CUDA FP16 Winograd engine, built into the HerculeX runtime and speaking the same `HXOK` protocol (see [`studio_cuda/README.md`](studio_cuda/README.md)).
 
 ## Files
 
@@ -30,5 +30,5 @@ Checkpoints install under `data/library/weights/ink/` and register in `data/libr
 | `../ink.h` | Weight fetch/verification, model registry, and ink-stage dispatcher. |
 | `reader_apple/reader.m`, `reader.metal` | Native Apple Reader backend and Metal kernels. |
 | `reader_cuda/reader.c`, `reader.cu` | Native NVIDIA Reader backend and CUDA kernels. |
-| `studio/model.py`, `worker.py`, `reader.h` | Studio `DeepResidualUNet`, persistent PyTorch worker, and C pipe client. |
+| `studio/model.py`, `worker.py`, `reader.h` | Studio `DeepResidualUNet`, Apple MPS worker, and lane-selecting C pipe client. |
 | `studio_cuda/studio_cuda.c`, `studio_kernels.cu`, `studio_safetensors.c` | Native C/CUDA Studio FP16 Winograd engine, safetensors loader, and verification harness. |

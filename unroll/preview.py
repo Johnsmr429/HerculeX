@@ -74,7 +74,7 @@ def publish(args, atlas, scale, pieces):
     generations.mkdir(parents=True, exist_ok=True)
     link.parent.mkdir(parents=True, exist_ok=True)
     pitch = pieces[0]["stride"] * pieces[0]["um"]
-    label = {"atlas-mini-h": "Atlas-mini-h", "m7": "m7", "m7-ct": "m7 from CT"}[args.mode]
+    label = {"m7": "m7", "m7-ct": "m7 from CT"}[args.mode]
     title = f"{label} strip · CT atlas"
     with (generations / f"{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -184,7 +184,7 @@ def main():
     target.add_argument("--page", action="store_true")
     ap.add_argument("--root-layout")
     ap.add_argument("--outputs")
-    ap.add_argument("--mode", choices=("m7", "m7-ct", "atlas-mini-h"))
+    ap.add_argument("--mode", choices=("m7", "m7-ct"))
     ap.add_argument("--rows", type=int, default=4)
     ap.add_argument("--rotate180", action="store_true")
     ap.add_argument("--overview-width", type=int, default=2400)

@@ -754,16 +754,21 @@ void model_digest(Arena *a, const Model *m, char *out) {
     need(c && EVP_DigestInit_ex(c, EVP_sha256(), NULL), "cannot start ink model hash");
     ink_hash_file(c, m->weights);
     const char *reader_sources[] = {"ink/ink.h", "sampling/sampling.h", LANE_READER, lane_kernels};
-    const char *studio_sources[] = {"ink/ink.h", "sampling/sampling.h", "ink/model/studio/model.py",
-        "ink/model/studio/worker.py"};
-    const char **sources = !strcmp(m->backend, "studio") ? studio_sources : reader_sources;
-    for (int k = 0; k < 4; k++) {
-        ink_hash_file(c, fmt(a, "%s/%s", HOME, sources[k]));
-    }
     if (!strcmp(m->backend, "studio")) {
-        const char *precision = env("HERCULEX_PRECISION", "float16");
-        if (strcmp(precision, "float16") != 0) {
-            need(EVP_DigestUpdate(c, precision, strlen(precision)), "cannot hash Studio precision");
+        const char *studio_sources[] = {
+            "ink/ink.h", "sampling/sampling.h", "ink/model/studio/reader.h"};
+        for (int k = 0; k < 3; k++) {
+            ink_hash_file(c, fmt(a, "%s/%s", HOME, studio_sources[k]));
+        }
+#ifdef __APPLE__
+        ink_hash_file(c, fmt(a, "%s/ink/model/studio/model.py", HOME));
+        ink_hash_file(c, fmt(a, "%s/ink/model/studio/worker.py", HOME));
+#else
+        ink_hash_file(c, STUDIO_WORKER);
+#endif
+    } else {
+        for (int k = 0; k < 4; k++) {
+            ink_hash_file(c, fmt(a, "%s/%s", HOME, reader_sources[k]));
         }
     }
     hash_sampling(a, c, texture_reader(m));

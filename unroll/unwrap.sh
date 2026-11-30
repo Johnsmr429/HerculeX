@@ -3,7 +3,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 hx=$(cd "$here/.." && pwd)
 usage() {
-    printf '%s\n' 'Usage: ./run.sh unwrap [--mode level|m7|atlas] [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...'
+    printf '%s\n' 'Usage: ./run.sh unwrap [--mode level|m7] [--queue] [--from STAGE] [--rotate180] SCROLL[:SCAN] ...'
 }
 entry=$1
 shift
@@ -17,10 +17,9 @@ if [ "${1:-}" = --mode ]; then
     shift 2
 fi
 case "$mode" in
-    atlas | atlas-mini-h) export UNROLL_MODE=atlas ;;
     level | m7) export UNROLL_MODE=$mode ;;
     *)
-        echo "Unknown Trace mode: $mode (level, m7, atlas)" >&2
+        echo "Unknown Trace mode: $mode (level, m7)" >&2
         exit 2
         ;;
 esac

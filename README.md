@@ -2,31 +2,30 @@
   <img src="docs/images/herculex-hero.png" width="100%" alt="HerculeX" />
 </div>
 
-HerculeX v1.6 unwraps carbonized Herculaneum scrolls from X-ray CT and reads their ink. Trace selects the surface with `--mode level|m7|atlas`.
+HerculeX is a modular framework for virtually unwrapping carbonized Herculaneum scrolls from X-ray CT and reading their ink. Trace, HerculeX core, selects the surface with `--mode level|m7`.
 
 - **m7** traces crests in published surface probabilities. Native m7 can also predict the surface from CT.
-- **atlas** predicts the surface from CT with Atlas-mini-h, then uses the same slab tracer, stitcher and strip layout.
 - **level** detects sheet nodes directly in CT and fits integer winding levels to their graph.
 
-All three produce surface grids for the same normal-aligned sampler, ink readers and tiled viewer.
+Both produce surface grids for the same normal-aligned sampler, ink readers and tiled viewer.
 
 ## Overview
 
-Carbonization made the Herculaneum scrolls too fragile to open physically. The [Vesuvius Challenge](https://scrollprize.org) publishes their X-ray CT scans and awards prizes for reading them. HerculeX takes a scroll's open-data OME-Zarr scan through five stages:
+Carbonized by the eruption of Mount Vesuvius in 79 AD, the Herculaneum scrolls cannot be unrolled. . The [Vesuvius Challenge](https://scrollprize.org) publishes their X-ray CT scans and awards prizes for reading them. HerculeX takes a scroll's open-data OME-Zarr scan through five stages:
 
-| Stage | Module | What it does |
-| --- | --- | --- |
-| 1. CT scan | [`scans/`](scans/README.md) | Choose the scan and fetch OME-Zarr CT bricks on demand by byte range. |
-| 2. Surface fit | [Trace](unroll/README.md) | `m7` and `atlas` trace overlapping slabs and stitch them into one strip. `level` fits winding levels to CT sheet nodes. |
+| Stage              | Module                            | What it does                                                                                                       |
+| ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 1. CT scan         | [`scans/`](scans/README.md)       | Choose the scan and fetch OME-Zarr CT bricks on demand by byte range.                                              |
+| 2. Surface fit     | [Trace](unroll/README.md)         | `m7` traces overlapping slabs and stitches them into one strip. `level` fits winding levels to CT sheet nodes.     |
 | 3. Surface volumes | [`sampling/`](sampling/README.md) | Sample 31 normal-offset layers along each `tifxyz` piece and select the recto (written face) from fiber direction. |
-| 4. Ink maps | [`ink/`](ink/README.md) | Run Reader v3, Reader-PU, Studio, Jeff's Studio post-train, or a local checkpoint. |
-| 5. Scroll page | [`viewer/`](viewer/README.md) | Compose a lossless tile pyramid, open the WebGL2 viewer, and add the build to the start page. |
+| 4. Ink maps        | [`ink/`](ink/README.md)           | Run Reader v3, Reader-PU, Studio, Jeff's Studio post-train, or a local checkpoint.                                 |
+| 5. Scroll page     | [`viewer/`](viewer/README.md)     | Compose a lossless tile pyramid, open the WebGL2 viewer, and add the build to the start page.                      |
 
 ## Slab tracing and stitching
 
-<p><img src="docs/images/unroll/hero.png" width="100%" alt="Trace 1.5 on PHerc1545. Trace: surfels with their normals in one slab at z 4720, from crests to surfels to patches to a winding solve. Stitch: the whole scroll's cross-section at z 4720 coloured by global winding, from winding 6 at the centre to winding 87 outside, after seam votes, winding shifts and pieces. Layout and read: the published page, a 7.75 m strip in four rows, and a Reader-PU ink passage with letters. Bars: trace 1.5 against level 1.1 on PHerc1545, laid out 9,659 against 8,836 cm², largest piece 40.0 against 2.64 cm², largest joined area 5,681 against 373 cm²."></p>
+<p><img src="docs/images/unroll/hero.png" width="100%" alt="Trace on PHerc1545, from surfels and winding solves through stitching, layout, and a Reader-PU ink passage."></p>
 
-Trace solves integer windings on overlapping slabs, reconciles them across seams and flattens the stitched pieces into `tifxyz` grids. The native layout aligns touching pieces on one strip. On PHerc1545 (`9.36 µm`), the published m7 run laid out **9,659 cm²** as a **7.75 m** strip (`40.0 cm²` largest piece, **5,681 cm²** largest joined area, `7,978 cm²` in joined groups ≥ 4 cm²), compared with **8,836 cm²** (`2.64 cm²` largest piece, **373 cm²** largest mosaic) from Level 1.1. See the [unroll guide](unroll/README.md) for every stage, CLI flag, and setting.
+Trace solves integer windings on overlapping slabs, reconciles them across seams and flattens the stitched pieces into `tifxyz` grids. The native layout aligns touching pieces on one strip. On PHerc1545 (`9.36 µm`), the published m7 run laid out **9,659 cm²** as a **7.75 m** strip (`40.0 cm²` largest piece, **5,681 cm²** largest joined area, `7,978 cm²` in joined groups ≥ 4 cm²), compared with **8,836 cm²** (`2.64 cm²` largest piece, **373 cm²** largest mosaic) from the earlier level implementation. See the [unroll guide](unroll/README.md) for every stage, CLI flag, and setting.
 
 ### 1. Trace each slab
 
@@ -60,15 +59,15 @@ Because each slab numbers its own windings independently (left), stitching recon
 
 The figures are drawn from the PHerc1545 run by [`docs/source/unroll/render.sh`](docs/source/unroll/render.sh).
 
-## Level fit
+## Trace level mode
 
-| Step           | Method                                                                                                                                                                                                                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sheet nodes    | In each 8-voxel cell, the structure tensor gives the sheet's orientation, and each peak of the CT profile along the normal becomes a node.                                                                                   |
-| Sheet graph    | Nodes join along a sheet where their normals agree, and a ray along each normal meets the next winding outward. One minimum cut turns every normal out of the scroll.                                                               |
-| Winding levels | Every patch of nodes gets an integer winding number of the spiral, solved exactly (below) and repeated with reweighted votes; pieces keep only the edges that every solve keeps.                                                       |
-| Pieces         | Each piece is laid flat along its own sheet and written as a [tifxyz](https://github.com/ScrollPrize/villa) segment grid whose neighbors lie one grid step apart in 3D.                                                              |
-| Layout         | Pieces join across unit seams, and one more exact solve over the scan places each piece by its winding and its angle along the roll.                                                                                            |
+| Step           | Method                                                                                                                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sheet nodes    | In each 8-voxel cell, the structure tensor gives the sheet's orientation, and each peak of the CT profile along the normal becomes a node.                                                                                                 |
+| Sheet graph    | Nodes join along a sheet where their normals agree, and a ray along each normal meets the next winding outward. One minimum cut turns every normal out of the scroll.                                                                      |
+| Winding levels | Every patch of nodes gets an integer winding number of the spiral, solved exactly (below) and repeated with reweighted votes; pieces keep only the edges that every solve keeps.                                                           |
+| Pieces         | Each piece is laid flat along its own sheet and written as a [tifxyz](https://github.com/ScrollPrize/villa) segment grid whose neighbors lie one grid step apart in 3D.                                                                    |
+| Layout         | Pieces join across unit seams, and one more exact solve over the scan places each piece by its winding and its angle along the roll.                                                                                                       |
 | Ink            | The fiber direction of the outer layer identifies the recto (written face), and [Reader v3](https://huggingface.co/domenicor046/reader-v3) (default) or Reader-PU reads a 17-layer surface-volume window from it (Studio reads 16 layers). |
 
 The winding levels $f$ minimize a weighted L1 norm over the evidence between patches,
@@ -82,10 +81,10 @@ where $k = 0$ for a sheet edge and $k$ is the number of sheets a ray crosses. Th
 The [atlas](docs/atlas.md) maps the challenge's tools, checkpoints and data releases from CT to readable papyrus, and
 what to measure at each step.
 
-## Level 1.1 results
+## Earlier level-mode results
 
-These level 1.1 scrolls were unwrapped and read end to end, one after another, on one M1 Pro MacBook Pro
-(10 cores, 16 GB of memory). None has published meshes.
+These level-mode scrolls were unwrapped by HerculeX 1.0 and read end to end, one after another, on one M1 Pro MacBook Pro
+(10 cores, 16 GB of memory). None has published meshes. I haven't had a chance to update these numbers with level unrolls for HerculeX 1.6.
 
 | Scroll     | Voxel size (µm) | Laid out (cm²) | In mosaics of 4 cm² or more (cm²) | CT to laid-out sheet (h) | Ink maps (h) |
 | ---------- | --------------: | -------------: | --------------------------------: | -----------------------: | -----------: |
@@ -114,10 +113,10 @@ Each picture shows one scroll's whole sheet as HerculeX unrolled it, seen from t
 
 Trace selects the hardware lane at build time. Both lanes use the same graph, surface and viewer formats.
 
-| Lane | Surface processing | Requirements |
-| --- | --- | --- |
-| Apple silicon | Metal crests and stitching, MPSGraph m7, MLX Atlas-mini-h, Metal level detection, Core ML ink | Xcode Command Line Tools, Python with NumPy, SciPy and Pillow. Atlas also needs the MLX C++ SDK. |
-| NVIDIA CUDA | Tiled crest and graph extraction, resident winding draws, GPU flattening, cuDNN m7, PyTorch or TensorRT Atlas, CUDA ink | GCC, NVIDIA driver, CUDA and cuDNN development files, NumPy, SciPy and Pillow. |
+| Lane          | Surface processing                                                                           | Requirements                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Apple silicon | Metal crests and stitching, MPSGraph m7, Metal level detection, Core ML ink                  | Xcode Command Line Tools, Python with NumPy, SciPy and Pillow.                 |
+| NVIDIA CUDA   | Tiled crest and graph extraction, resident winding draws, GPU flattening, cuDNN m7, CUDA ink | GCC, NVIDIA driver, CUDA and cuDNN development files, NumPy, SciPy and Pillow. |
 
 ```sh
 git clone https://github.com/adambetka2/HerculeX.git
@@ -128,7 +127,7 @@ cd HerculeX
 ./run.sh unwrap PHerc0826:SCAN
 ```
 
-Use the scan ID from `catalog` and a hand-verified curl. Curl is `1` when radius grows with `atan2(y − cy, x − cx)`, or `-1` when it shrinks. Slab planning uses the published m7 mask at scan resolutions of 7.5–10.0 µm. A custom surface Zarr can be supplied to `plan --m7 URL`. Level mode works directly from CT. All three require an umbilicus. [Curl and centerlines](unroll/winding/README.md#curl-and-umbilicus)
+Use the scan ID from `catalog` and a hand-verified curl. Curl is `1` when radius grows with `atan2(y − cy, x − cx)`, or `-1` when it shrinks. Slab planning uses the published m7 mask at scan resolutions of 7.5–10.0 µm. A custom surface Zarr can be supplied to `plan --m7 URL`. Level mode works directly from CT. Both require an umbilicus. [Curl and centerlines](unroll/winding/README.md#curl-and-umbilicus)
 
 Run `./run.sh setup spots` before using the spot tools that need DuckDB.
 
@@ -137,9 +136,9 @@ development packages through Homebrew on macOS or APT when run as root on Linux.
 On Linux, install the CUDA toolkit and cuDNN before setup. Set `CUDA_HOME` if your
 CUDA toolkit is outside `/usr/local/cuda`.
 
-`./run.sh unwrap --mode m7 --queue SCROLL:SCAN` schedules the default slab pipeline on the Apple board. Select `atlas` for Atlas-mini-h or `level` for the level fit. `--from read` resumes at ink inference. `--rotate180` turns a slab-based layout. A whole read can download several hundred gigabytes of CT. Set `HERCULEX_DATA` to place the data on another drive. [Stages and settings](unroll/README.md)
+`./run.sh unwrap --queue SCROLL:SCAN` schedules the default m7 pipeline on the Apple board. Select `--mode level` for direct CT segmentation. `--from read` resumes at ink inference. `--rotate180` turns a slab-based layout. A whole read can download several hundred gigabytes of CT. Set `HERCULEX_DATA` to place the data on another drive. [Stages and settings](unroll/README.md)
 
-After `layout` and `root`, `./run.sh unroll --mode atlas SCROLL SCAN preview-page` publishes the full strip sampled from the CT atlas. Start `./run.sh serve` and open <http://localhost:8765/sheets/index.html>.
+After `layout` and `root`, `./run.sh unroll --mode m7 SCROLL SCAN preview-page` publishes the full strip sampled from the CT atlas. Start `./run.sh serve` and open <http://localhost:8765/sheets/index.html>.
 
 ## Use the viewer
 

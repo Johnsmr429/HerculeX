@@ -1,4 +1,3 @@
-import contextlib
 import json
 import mmap
 import os
@@ -57,14 +56,11 @@ def load_safetensors(path):
 
 
 def device_of():
-    requested = os.environ.get("HERCULEX_STUDIO_DEVICE")
-    if requested:
-        return torch.device(requested)
-    if torch.cuda.is_available():
-        return torch.device("cuda")
     if torch.backends.mps.is_available():
         return torch.device("mps")
-    return torch.device("cpu")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    raise RuntimeError("Studio requires Apple MPS or CUDA")
 
 
 def crop(volume, y, x):
@@ -108,12 +104,8 @@ def folded(model):
 
 
 def autocast_for(device):
-    precision = os.environ.get("HERCULEX_PRECISION", "float16")
-    if precision == "float32":
-        return contextlib.nullcontext()
     if device.type == "cuda":
-        dtype = torch.bfloat16 if precision == "bfloat16" else torch.float16
-        return torch.autocast("cuda", dtype=dtype)
+        return torch.autocast("cuda", dtype=torch.float16)
     if device.type == "mps":
         return torch.autocast("mps", dtype=torch.float16)
     return contextlib.nullcontext()
@@ -131,7 +123,7 @@ def predict(model, volume, device):
     ys = sorted(set(range(0, h, 64)) | {max(h - 96, 0)})
     xs = sorted(set(range(0, w, 64)) | {max(w - 96, 0)})
     points = [(y, x) for y in ys for x in xs if not empty[y : y + 96, x : x + 96].all()]
-    batch = int(os.environ.get("HERCULEX_STUDIO_BATCH", "1" if device.type == "mps" else "8"))
+    batch = 1 if device.type == "mps" else 8
     with autocast_for(device):
         for start in range(0, len(points), batch):
             group = points[start : start + batch]

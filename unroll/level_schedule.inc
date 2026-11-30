@@ -1,7 +1,7 @@
 #include <limits.h>
 
 const char hx_usage_unwrap[] =
-    "Run the level 1.1 engine from CT to published pages on the native lane.";
+    "Run Trace 1.6 level segmentation through published pages on the native lane.";
 
 typedef struct {
     char *sample;
@@ -93,7 +93,7 @@ static int unwrap_ready(Roots *roots, Scroll *scroll) {
 #include "schedule_cuda/level.inc"
 
 static void unwrap_usage(FILE *out) {
-    fputs("Usage: ./run.sh level SCROLL[:SCAN] ... [--reads-per-gpu N]\n", out);
+    fputs("Usage: ./run.sh unwrap --mode level SCROLL[:SCAN] ... [--reads-per-gpu N]\n", out);
 }
 
 int hx_unwrap_main(int argc, char **argv) {

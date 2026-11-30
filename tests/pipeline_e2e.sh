@@ -64,7 +64,7 @@ if [ "$(uname -s)" = Darwin ]; then
     printf '{"curl":1,"rule":"set by hand"}\n' > \
         "$HERCULEX_OUTPUTS/unwrapping/level/PHercT/v1/curl.json"
     : >"$HERCULEX_TRACE"
-    "$binary" level PHercT:v1
+    "$binary" unroll.level_schedule PHercT:v1
     grep -Fxq 'unroll.winding.run_levels ready PHercT v1' "$HERCULEX_TRACE"
     grep -q '^board add PHercT-fetch ' "$HERCULEX_TRACE"
 fi

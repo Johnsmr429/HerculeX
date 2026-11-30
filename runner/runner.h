@@ -3,8 +3,6 @@ int hx_pipeline_main(int argc, char **argv);
 int hx_sheet_main(int argc, char **argv);
 int hx_pipeline_status(int argc, char **argv);
 
-int level_command(int argc, char **argv) { return hx_unwrap_main(argc + 1, argv - 1); }
-
 #include "native_ports.c"
 #include "lint.c"
 #include "lane.c"

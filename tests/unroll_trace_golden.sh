@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, "unroll/atlas_cuda")
-from benchmark import check_face_coverage, compare_faces, trace_fixture
+sys.path.insert(0, "unroll")
+from trace_fixture import check_face_coverage, compare_faces, trace_fixture
 
 with tempfile.TemporaryDirectory() as d:
     run = Path(d)
