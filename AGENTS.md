@@ -45,7 +45,7 @@ Flow: `scans` → `unroll` (`level`, `m7`) → `sampling` + `ink` → `viewer` �
 ./run.sh serve                         # verify at http://localhost:8765/sheets/index.html
 ```
 
-- One stage runs with `./run.sh unroll --mode MODE SCROLL SCAN STAGE`. Slab stages are `plan|trace|stitch|layout|root|read|page`. `preview-page` publishes a rooted strip from the CT atlas.
+- One stage runs with `./run.sh unroll --mode MODE SCROLL SCAN STAGE`. Slab stages are `plan|trace|stitch|layout|root|read|page`.
 - `./run.sh unwrap --mode level --queue SCROLL:SCAN` schedules Trace's direct CT segmentation mode. Inspect it with `./run.sh status SCROLL`.
 - Umbilicus override: `./run.sh unroll.winding.umbilicus SCROLL SCAN [SOURCE]` (stored in `sheet/axis.json`).
 - Ink models: `./run.sh models`, `./run.sh models add NAME "TITLE" FILE [reader|studio]`; select via `UNROLL_INK=NAME` in Trace or `HERCULEX_INK_MODEL=NAME` for direct reader calls. Non-default reads write `faces/level-0-MODEL`.
