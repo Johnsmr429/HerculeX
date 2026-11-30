@@ -600,7 +600,7 @@ static int prepare(
     if (separate) {
         flip(p->mask, p->flip_rows, p->flip_cols);
     }
-    double ratio = p->mm / mm * (!strcmp(layer, "ct-atlas") ? p->stride : 1);
+    double ratio = p->mm / mm;
     if (fabs(ratio - 1) > .01) {
         double width = fmax(1, nearbyint(p->image.w * ratio));
         double height = fmax(1, nearbyint(p->image.h * ratio));
@@ -1143,9 +1143,6 @@ static const char *display_layer(const char *layer, const char *ink, double mm, 
     }
     if (!strcmp(layer, "sheet")) {
         return "brightest across the sheet";
-    }
-    if (!strcmp(layer, "ct-atlas")) {
-        return "CT atlas";
     }
     const char *offset = !strncmp(layer, "layer", 5) ? layer + 5 : layer;
     char *end;

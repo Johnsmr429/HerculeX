@@ -277,9 +277,6 @@ int hx_sheet_review(json_object *rows, json_object *layers, const char *folder, 
             break;
         }
     }
-    json_object *first = json_object_array_get_idx(layers, 0);
-    const char *layer = json_object_get_string(json_object_object_get(first, "path"));
-    int card_level = layer && !strcmp(layer, "ct-atlas") ? 0 : 3;
     struct tm utc;
     char date[64] = {0};
     if (stamp && gmtime_r(&stamp, &utc)) {
@@ -289,7 +286,7 @@ int hx_sheet_review(json_object *rows, json_object *layers, const char *folder, 
     int ok = asprintf(&title, "%s%s%s · %s%s%s", sample, *model ? " · " : "", model, surface,
                  *date ? " · " : "", date) >= 0 &&
         asprintf(&scan, "level/%s/%s", sample, volume) >= 0 &&
-        hx_sheet_page(rows, layers, folder, title, scan, card_level);
+        hx_sheet_page(rows, layers, folder, title, scan, 3);
     free(scan);
     free(title);
     return ok;

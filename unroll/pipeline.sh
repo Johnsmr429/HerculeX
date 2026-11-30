@@ -21,7 +21,6 @@ Usage: ./run.sh unroll [--mode level|m7] SCROLL SCAN STAGE [ARGS]
   stitch [--partial] [OPTION...]  stitch planned units; --partial permits missing unit graphs
   layout [OPTION...]         lay the pieces out as one strip; native layout by default
   preview [--rotate180]      draw the strip from the CT atlas, without an ink read
-  preview-page               publish the complete strip sampled from the CT atlas
   root [--rotate180]         write a HerculeX outputs root with band units and the layout
   read [UNITS]               read the ink on this machine, every band or the named ones
   page                       compose the page and add its card to the start page
@@ -233,14 +232,8 @@ preview() {
         echo "no CT atlas of $scroll $scan: run ./run.sh scans.transfer.fetch_atlas \"$library/raw/$scroll/atlas_75\"" >&2
         exit 1
     fi
-    local target=(--out "$runs/layout/preview")
-    if [ "$stage" = preview-page ]; then
-        local surface=${UNROLL_MODE:-m7}
-        if [ "$surface" = m7 ] && [ "${UNROLL_M7_SOURCE:-}" = ct ]; then surface=m7-ct; fi
-        target=(--page --root-layout "$runs/root/$level/sheet/layout.json" --outputs "$outputs" --mode "$surface")
-    fi
     python3 -I "$here/preview.py" --pieces "$runs/pieces" --layout "$runs/layout/scroll_layout.json" \
-        --atlas "$atlas" "${target[@]}" "$@"
+        --atlas "$atlas" --out "$runs/layout/preview" "$@"
 }
 
 root() {
@@ -433,7 +426,7 @@ run_stage() {
         colab-fetch) "$here/colab/graphs.sh" "$@" ;;
         stitch) stitch "$@" ;;
         layout) layout "$@" ;;
-        preview | preview-page) preview "$@" ;;
+        preview) preview "$@" ;;
         root) root "$@" ;;
         read) read_ink "${1:-}" ;;
         page) page ;;

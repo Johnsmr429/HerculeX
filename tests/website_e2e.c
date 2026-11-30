@@ -83,7 +83,7 @@ static void compose(const char *binary, const char *page, const char *surface) {
 static void registered_card_fixture(Arena *a, const char *binary, const char *output) {
     const char *page = "sheet-PHerc0000-fixture-level";
     const char *surface = "level, umbilicus (organisers), curl +1";
-    const char *fit = "trace 1.6";
+    const char *fit = "trace 1.5";
     compose(binary, page, "level");
     pid_t pid = fork();
     need(pid >= 0, "could not fork card publisher");
@@ -104,6 +104,39 @@ static void registered_card_fixture(Arena *a, const char *binary, const char *ou
             strstr((const char *)html.data, "s.um === um") &&
             strstr((const char *)html.data, "FPL") && strstr((const char *)html.data, "GP"),
         "a registered catalogued viewer must preserve its surface and exact voxel size");
+}
+
+static void archived_card_fixture(
+    Arena *a, const char *binary, const char *library, const char *output) {
+    const char *page = "sheet-PHerc0001-archived";
+    const char *folder = fmt(a, "%s/website/sheets/%s", output, page);
+    const char *catalog = "{\"samples\":{\"PHerc0001\":{\"volumes\":{"
+                          "\"other\":{\"properties\":{\"pixel_size_um\":8.64}},"
+                          "\"spectrum\":{\"properties\":{\"pixel_size_um\":9.362}}}}}}";
+    const char *layers = "[{\"path\":\"taught\",\"mm\":0.018724}]";
+    write_file(fmt(a, "%s/catalog/metadata.json", library), catalog, strlen(catalog));
+    write_file(fmt(a, "%s/layers.json", folder), layers, strlen(layers));
+    const Bytes card =
+        read_file(a, fmt(a, "%s/website/sheets/sheet-PHerc0000-fixture-level/card.jpg", output));
+    write_file(fmt(a, "%s/card.jpg", folder), card.data, card.size);
+    const char *archive = "const M={\"title\":\"Archived ink sheet\","
+                          "\"scan\":\"level/PHerc0001/spectrum\"},"
+                          "TOP=32; floor=kept.floor??128,scan=kept.scan??0.25;";
+    write_file(fmt(a, "%s/index.html", folder), archive, strlen(archive));
+    pid_t pid = fork();
+    need(pid >= 0, "could not fork archived card publisher");
+    if (!pid) {
+        execl(binary, binary, "card", page, "PHerc0001", (char *)NULL);
+        _exit(127);
+    }
+    int code;
+    need(waitpid(pid, &code, 0) == pid && WIFEXITED(code) && !WEXITSTATUS(code),
+        "could not publish archived card");
+    Bytes html = read_file(a, fmt(a, "%s/website/sheets/index.html", output));
+    const char *listed = strstr((const char *)html.data, "\"scroll\":\"PHerc0001\",\"um\":9.362");
+    const char *href = listed ? strstr(listed, "sheet-PHerc0001-archived/index.html") : NULL;
+    need(href && strstr(href, "\"fit\":\"trace 1.6\""),
+        "a card must use its source scan voxel size and default to trace 1.6");
 }
 
 static Bytes refresh_viewers(Arena *a, const char *binary, const char *log) {
@@ -336,6 +369,7 @@ int main(int argc, char **argv) {
     const char *page = "fixture";
     compose(argv[1], page, NULL);
     registered_card_fixture(&a, argv[1], output);
+    archived_card_fixture(&a, argv[1], library, output);
     int directory = open(fmt(&a, "%s/website/sheets/%s", output, page), O_RDONLY | O_DIRECTORY);
     TileIndex index;
     need(directory >= 0 && tile_index_open(&index, directory) == 1, "could not open fixture pack");

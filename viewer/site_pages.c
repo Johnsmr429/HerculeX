@@ -165,8 +165,8 @@ static const char *site_sample(Arena *a, const char *page) {
 }
 
 typedef struct {
-    const char *page, *scroll, *title;
-    json_object *entry;
+    const char *page, *scroll, *scan, *title;
+    json_object *entry, *voxel;
     i64 stamp;
     size_t order;
     double um;
@@ -181,12 +181,31 @@ static int site_card_order(const void *left, const void *right) {
 }
 
 static SiteCard site_build(Arena *a, const char *base, const char *page, const char *scroll,
-    json_object *registered, size_t order) {
+    json_object *registered, json_object *samples, size_t order) {
     SiteCard found = {0};
     char *folder = fmt(a, "%s/%s", base, page);
-    if (site_size(fmt(a, "%s/index.html", folder)) < 0) {
+    const char *html = fmt(a, "%s/index.html", folder);
+    if (site_size(html) < 0) {
         return found;
     }
+    json_object *sample = json_object_object_get(samples, scroll);
+    json_object *volumes = json_object_object_get(sample, "volumes");
+    json_object *meta = volumes ? hx_viewer_metadata(html) : NULL;
+    const char *source = site_string(meta, "scan");
+    const char *volume = source ? strchr(source, '/') : NULL;
+    const char *sample_path = fmt(a, "/%s/", scroll);
+    json_object *voxel = NULL;
+    const char *scan = NULL;
+    if (volume && !strncmp(volume, sample_path, strlen(sample_path))) {
+        volume += strlen(sample_path);
+        json_object *properties =
+            json_object_object_get(json_object_object_get(volumes, volume), "properties");
+        if (site_value(properties, "pixel_size_um") > 0) {
+            scan = fmt(a, "%s", volume);
+            voxel = json_object_object_get(properties, "pixel_size_um");
+        }
+    }
+    json_object_put(meta);
     json_object *layers = json_object_from_file(fmt(a, "%s/layers.json", folder));
     const char *names[] = {"taught", "new-ink", "ink"};
     json_object *picked = NULL;
@@ -231,7 +250,9 @@ static SiteCard site_build(Arena *a, const char *base, const char *page, const c
         model ? model : "", fit, *date ? " · " : "", date);
     found = (SiteCard){.page = page,
         .scroll = scroll,
+        .scan = scan,
         .entry = entry,
+        .voxel = voxel,
         .stamp = stamp,
         .order = order,
         .um = um,
@@ -256,6 +277,13 @@ static json_object *site_catalogue(
             if (strcmp(row->scroll, card->scroll) != 0) {
                 continue;
             }
+            if (card->scan) {
+                if (row->scan && !strcmp(row->scan, card->scan)) {
+                    best = row;
+                    break;
+                }
+                continue;
+            }
             if (!best) {
                 best = row;
             }
@@ -275,7 +303,9 @@ static json_object *site_catalogue(
         if (!best) {
             best = all + count++;
             *best = (SiteScan){.scroll = card->scroll,
+                .scan = card->scan,
                 .tag = card->page,
+                .voxel = card->voxel,
                 .builds = json_object_new_array(),
                 .fallback_um = card->um};
         } else if (!best->voxel && card->um > 0) {
@@ -315,6 +345,7 @@ static int site_home_report(
     size_t count = 0, added = site_items(registered), built = 0;
     SiteScan *scans;
     json_object *catalog = site_scans(a, &scans, &count);
+    json_object *samples = json_object_object_get(catalog, "samples");
     SiteCard *cards = push(a, (count + added + 1) * sizeof(*cards));
     json_object *listed = json_object_new_object();
     for (size_t i = 0; i < count + added; i++) {
@@ -323,7 +354,7 @@ static int site_home_report(
         const char *page = known ? scans[i].page : site_string(row, "page");
         const char *scroll = known ? scans[i].scroll : site_string(row, "scroll");
         if (site_name(page) && site_name(scroll) && !json_object_object_get(listed, page)) {
-            SiteCard one = site_build(a, base, page, scroll, registered, i);
+            SiteCard one = site_build(a, base, page, scroll, registered, samples, i);
             if (one.entry) {
                 cards[built++] = one;
                 json_object_object_add(listed, page, json_object_new_boolean(1));
@@ -400,7 +431,7 @@ static int site_home_report(
         if (!title && !strncmp(name, "scroll-", 7) && ending && !ending[17]) {
             const char *scroll = site_sample(a, name);
             if (scroll) {
-                extra = site_build(a, base, name, scroll, registered, 0);
+                extra = site_build(a, base, name, scroll, registered, NULL, 0);
                 title = extra.title;
             }
         }
@@ -450,7 +481,7 @@ static int site_card_image(Arena *a, const char *folder) {
     if (directory >= 0) {
         close(directory);
     }
-    const char *names[] = {"layer0", "taught-scan", "sheet", "ct-atlas"};
+    const char *names[] = {"layer0", "taught-scan", "sheet"};
     json_object *layers = json_object_from_file(fmt(a, "%s/layers.json", folder));
     double mm = 0;
     const char *name = NULL;
