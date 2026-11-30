@@ -1,7 +1,7 @@
 # Sift
 
-![Sift's 5 x 5 cm view of known text from PHerc0841, read by Argus V3, round the 1 cm spot it draws; lines of writing run past the circle](images/known-text-0841-context.png)
-*Sift's 5 × 5 cm view round a spot it draws, on known text from PHerc0841 (Argus V3): real lines run past the circle.*
+![Sift's 5 x 5 cm view of known text from PHerc0306B, read by Argus V3, round a 1 cm spot; a line of Greek runs past the circle](images/known-text-0306B-context.png)
+*Sift's 5 × 5 cm view round a 1 cm spot, on known text from PHerc0306B (Argus V3, on SirProdigle's sheet, CC BY-NC 4.0): a line of Greek runs past the circle.*
 
 I kept hitting the same wall with HerculeX unwraps and brak's sheets: thousands of cm² and no idea where to look. Sift is
 one command on top of HerculeX that screens the surfaces you give it with the fast readers (Reader v3, Argus V3, ScribblePU), ranks
@@ -95,6 +95,8 @@ passed as `--spots`:
    depth-0 read. Grey with "surface ends here" is off the papyrus. A HerculeX piece (`--surfaces hx`) is small, so its
    view is piece-limited and says so: for a wider view, run on brak's sheets (`--surfaces brak`) or your own large
    tifxyz. `--display classic` and `--context-depths 0` bring back the earlier look and the single depth-0 map.
+   Checked on known text: the PHerc0306B spot above and the PHerc0846B winner's letters read as letters in this view;
+   our PHerc0841 w00 known-text spot still doesn't show readable letters in it, so we don't show it.
 2. **The control:** `OUT/control/CONTROL` must say PASS (known text read at AUC ≥ 0.85 through your machine's path). On
    FAIL, nothing else this machine draws means anything.
 3. **The other face:** the same spot read in the other stack order should read lower by 0.10. Real ink sits on one face;
