@@ -98,6 +98,12 @@ static char *site_path(Arena *a, const char *url) {
         part = part[n] ? part + n + 1 : NULL;
     }
     if (!strcmp(mount, "sheets") || !strcmp(mount, "atlas")) {
+        static const char retired[] = "spot-candidates";
+        const char *first = rest + strspn(rest, "/");
+        if (!strcmp(mount, "sheets") && strcspn(first, "/") == sizeof(retired) - 1 &&
+            !strncasecmp(first, retired, sizeof(retired) - 1)) {
+            return NULL;
+        }
         return fmt(a, "%s/website/%s/%s", OUTPUTS, mount, rest);
     }
     if (!strcmp(mount, "website")) {

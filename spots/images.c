@@ -168,7 +168,7 @@ static SpotStats spot_image_stats(f32 *values, f32 *work, i64 count, double low,
         .high = spot_percentile(values, n, high)};
 }
 
-static SpotImageSummary spot_jpeg(Arena *a, const char *page, const char *surface,
+static SpotImageSummary spot_jpeg(Arena *a, const char *folder, const char *surface,
     const char *stack, int side, int depth, f32 *frame, SpotOwner *owner, const int *inner,
     int ninner, f32 *small, u8 *grey, int h, int w, double low, double high, int dark) {
     size_t mark = a->used;
@@ -197,7 +197,7 @@ static SpotImageSummary spot_jpeg(Arena *a, const char *page, const char *surfac
         .p97 = spot_percentile(small, count, 0.97),
         .inky = ninner ? (double)inky / ninner : NAN};
     Bytes jpeg = jpeg_encode(a, grey, w, h, 85);
-    write_file(fmt(a, "%s/images/%s/%s/%s/d%+03d.jpg", page, surface, stack, spot_sides[side],
+    write_file(fmt(a, "%s/images/%s/%s/%s/d%+03d.jpg", folder, surface, stack, spot_sides[side],
                    depth - SPOT_REACH),
         jpeg.data, jpeg.size);
     a->used = mark;
@@ -219,7 +219,7 @@ static json_object *spot_round(double v, double digits) {
 }
 
 static json_object *spot_image_surface(Arena *a, json_object *spot, json_object *records,
-    const char *work, const char *page, const char *surface, json_object *names,
+    const char *work, const char *folder, const char *surface, json_object *names,
     json_object *manifest, json_object *reads) {
     int count = (int)site_items(records), nlisted = (int)site_items(names);
     if (!count || !nlisted) {
@@ -385,8 +385,8 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
                     f32 value = spot_image_read(models + m, pieces, owner[i], d, side);
                     average[i] += frame[i] = (value - (f32)s.mean) / (f32)s.sd;
                 }
-                row[d * nmodel + m] = spot_jpeg(a, page, surface, models[m].folder, side, d, frame,
-                    owner, inner, ninner, scratch, grey, h, w, (s.low - s.mean) / s.sd,
+                row[d * nmodel + m] = spot_jpeg(a, folder, surface, models[m].folder, side, d,
+                    frame, owner, inner, ninner, scratch, grey, h, w, (s.low - s.mean) / s.sd,
                     (s.high - s.mean) / s.sd, 1);
             }
             for (int i = 0; i < pixels; i++) {
@@ -394,7 +394,7 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
                 ring[(i64)(d % band_count) * pixels + i] = average[i];
             }
             SpotStats norm = models[1].stats;
-            row[d * nmodel + 1] = spot_jpeg(a, page, surface, models[1].folder, side, d, average,
+            row[d * nmodel + 1] = spot_jpeg(a, folder, surface, models[1].folder, side, d, average,
                 owner, inner, ninner, scratch, grey, h, w, norm.low, norm.high, 1);
             int through = d + 1 == SPOT_DEPTHS ? d : d - SPOT_IMAGE_BAND;
             for (int mid = d - SPOT_IMAGE_BAND; mid >= 0 && mid <= through; mid++) {
@@ -409,8 +409,8 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
                     frame[i] = v / (high - low);
                 }
                 SpotStats band = models[0].stats;
-                row[mid * nmodel] = spot_jpeg(a, page, surface, models[0].folder, side, mid, frame,
-                    owner, inner, ninner, scratch, grey, h, w, band.low, band.high, 1);
+                row[mid * nmodel] = spot_jpeg(a, folder, surface, models[0].folder, side, mid,
+                    frame, owner, inner, ninner, scratch, grey, h, w, band.low, band.high, 1);
             }
         }
     }
@@ -423,8 +423,8 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
                       .volume[(i64)(SPOT_MIDDLE + d - SPOT_REACH) * pieces[at.piece].columns +
                           at.pixel];
         }
-        spot_jpeg(a, page, surface, "ct", 0, d, frame, owner, NULL, 0, scratch, grey, h, w, ct.low,
-            ct.high, 0);
+        spot_jpeg(a, folder, surface, "ct", 0, d, frame, owner, NULL, 0, scratch, grey, h, w,
+            ct.low, ct.high, 0);
     }
 
     int best = 0;
@@ -452,7 +452,7 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
                     r, "other_side_mean_z", ninner ? spot_round(other.mean, 10000) : NULL);
                 size_t mark = a->used;
                 json_object_object_add(r, "image",
-                    json_object_new_string(fmt(a, "%s/images/%s/%s/%s/d%+03d.jpg", page, surface,
+                    json_object_new_string(fmt(a, "%s/images/%s/%s/%s/d%+03d.jpg", folder, surface,
                         models[m].folder, spot_sides[side], d - SPOT_REACH)));
                 a->used = mark;
                 json_object_array_add(reads, r);
@@ -493,180 +493,9 @@ static json_object *spot_image_surface(Arena *a, json_object *spot, json_object 
     return report;
 }
 
-static const char spot_page[] =
-    "<!doctype html>\n"
-    "<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,ini"
-    "tial-scale=1\">\n"
-    "<title>Spot depth sweep</title>\n"
-    "<style>\n"
-    ":root{--bg:#111;--fg:#ddd;--muted:#888;--accent:#39ff14}\n"
-    "body{background:var(--bg);color:var(--fg);font:13px/1.4 system-ui;margin:0}\n"
-    "header{position:sticky;top:0;background:#181818;padding:8px 12px;display:flex;flex-wrap:wrap"
-    ";gap:8px 16px;align-items:center;z-index:2}\n"
-    "label{color:var(--muted)}select,button{background:#222;color:var(--fg);border:1px solid #444"
-    ";padding:2px 6px}\n"
-    "#depth{width:240px}#d{font:600 15px ui-monospace,monospace;min-width:3ch;display:inline-bloc"
-    "k}\n"
-    "#wrap{position:relative;display:inline-block;margin:8px;transform-origin:center}#view{displa"
-    "y:block;max-width:none}\n"
-    "#ol{position:absolute;inset:0;pointer-events:none}\n"
-    ".inv #view{filter:invert(1)}#info{color:var(--muted);padding:0 12px;white-space:pre-wrap;fon"
-    "t:12px ui-monospace,monospace}\n"
-    "</style></head><body>\n"
-    "<header>\n"
-    "<b id=\"title\"></b>\n"
-    "<label>surface <select id=\"surface\"></select></label>\n"
-    "<label>stack <select id=\"stack\"></select></label>\n"
-    "<label>side <select id=\"side\"></select></label>\n"
-    "<label>depth <input id=\"depth\" type=\"range\" min=\"-15\" max=\"15\" value=\"0\"> <span id"
-    "=\"d\">0</span></label>\n"
-    "<label>zoom <select id=\"zoom\"><option>0.25</option><option selected>0.5</option><option>1<"
-    "/option><option>2</option></select></label>\n"
-    "<button id=\"invert\">invert</button><button id=\"circle\">circle</button>\n"
-    "<button id=\"mirror\">mirror</button><button id=\"turn\">turn 180°</button>\n"
-    "<span style=\"color:var(--muted)\">← → depth · ↑ ↓ stack</span>\n"
-    "</header>\n"
-    "<div id=\"info\"></div>\n"
-    "<div id=\"wrap\"><img id=\"view\" alt=\"\"><svg id=\"ol\"></svg></div>\n"
-    "<script>\n"
-    "const $=id=>document.getElementById(id);\n"
-    "let m,showCircle=true;\n"
-    "fetch('manifest.json').then(r=>r.json()).then(x=>{m=x;\n"
-    " $('title').textContent=`${m.spot.spot_id} · ${m.spot.scroll} · ${m.spot.page} · ${m.spot.ar"
-    "ea_cm2} cm²`;\n"
-    " for(const s of Object.keys(m.surfaces)) $('surface').add(new Option(s));\n"
-    " for(const s of m.sides) $('side').add(new Option(s));\n"
-    " $('info').textContent='pieces: '+m.pieces.map(p=>`${p.name} share ${p.share} winding ${p.wi"
-    "nding} production reads ${p.reading_side||'?'} · snap median ${p.snap.median_move_vox} vox`)"
-    ".join('\\n');\n"
-    " fillStacks();const b=m.surfaces[$('surface').value].best_depth;if(b!==undefined)$('depth')."
-    "value=b;show();});\n"
-    "function fillStacks(){const s=$('stack'),keep=s.value;s.innerHTML='';\n"
-    " for(const k of m.surfaces[$('surface').value].stacks) s.add(new Option(k));\n"
-    " if([...s.options].some(o=>o.value===keep)) s.value=keep;}\n"
-    "function show(){const d=+$('depth').value,stack=$('stack').value,side=stack==='ct'?'inward':"
-    "$('side').value;\n"
-    " $('d').textContent=(d>0?'+':'')+d;\n"
-    " $('view').src=`images/${$('surface').value}/${stack}/${side}/d${d<0?'-':'+'}${String(Math.a"
-    "bs(d)).padStart(2,'0')}.jpg`;\n"
-    " const z=+$('zoom').value;$('view').style.width=(m.width*z)+'px';\n"
-    " const svg=$('ol');svg.setAttribute('viewBox',`0 0 ${m.width} ${m.height}`);svg.style.width="
-    "(m.width*z)+'px';svg.style.height=(m.height*z)+'px';\n"
-    " svg.innerHTML=showCircle?`<polygon points=\"${m.outline.map(p=>p.join(',')).join(' ')}\" fi"
-    "ll=\"none\" stroke=\"#39ff14\" stroke-width=\"${3/z}\"/>`:'';}\n"
-    "for(const id of ['surface']) $(id).onchange=()=>{fillStacks();show();};\n"
-    "for(const id of ['stack','side','depth','zoom']) $(id).oninput=show;\n"
-    "$('invert').onclick=()=>document.body.classList.toggle('inv');\n"
-    "let mirror=false,turn=false;\n"
-    "function orient(){$('wrap').style.transform=`${turn?'rotate(180deg) ':''}${mirror?'scaleX(-1"
-    ")':''}`;\n"
-    " try{localStorage.setItem('spot-orient',JSON.stringify({mirror,turn}));}catch(e){}}\n"
-    "try{const o=JSON.parse(localStorage.getItem('spot-orient')||'{}');mirror=!!o.mirror;turn=!!o"
-    ".turn;}catch(e){}\n"
-    "$('mirror').onclick=()=>{mirror=!mirror;orient();};$('turn').onclick=()=>{turn=!turn;orient("
-    ");};orient();\n"
-    "$('circle').onclick=()=>{showCircle=!showCircle;show();};\n"
-    "addEventListener('keydown',e=>{const r=$('depth'),s=$('stack');\n"
-    " if(e.key==='ArrowRight'){r.value=Math.min(15,+r.value+1);show();e.preventDefault();}\n"
-    " if(e.key==='ArrowLeft'){r.value=Math.max(-15,+r.value-1);show();e.preventDefault();}\n"
-    " if(e.key==='ArrowDown'){s.selectedIndex=(s.selectedIndex+1)%s.options.length;show();e.preve"
-    "ntDefault();}\n"
-    " if(e.key==='ArrowUp'){s.selectedIndex=(s.selectedIndex+s.options.length-1)%s.options.length"
-    ";show();e.preventDefault();}});\n"
-    "</script></body></html>\n";
-
-static int spot_index_order(const void *one, const void *two) {
-    json_object *a = *(json_object *const *)one, *b = *(json_object *const *)two;
-    const char *keys[] = {"scroll", "page", "place", "spot_id"};
-    for (int i = 0; i < 4; i++) {
-        int order = strcmp(jstr(a, keys[i]), jstr(b, keys[i]));
-        if (order) {
-            return order;
-        }
-    }
-    return 0;
-}
-
-static void spot_images_index(Arena *a, const char *root) {
-    size_t saved = a->used;
-    json_object *catalogue = spot_rows(a, "spots"), *verdicts = spot_rows(a, "verdicts");
-    size_t found = site_items(catalogue), judged = site_items(verdicts), count = 0;
-    json_object **spots = push(a, found * sizeof(*spots));
-    json_object *places = json_object_new_object();
-    for (size_t i = 0; i < found; i++) {
-        json_object *row = json_object_array_get_idx(catalogue, i);
-        if (json_object_get_boolean(jget(row, "target"))) {
-            spots[count++] = row;
-            json_object_object_add(places, jstr(row, "place"), NULL);
-        }
-    }
-    qsort(spots, count, sizeof(*spots), spot_index_order);
-    const char *index = fmt(a, "%s/index.html", root);
-    char *part = fmt(a, "%s.part.XXXXXXXX", index);
-    mkparent(part);
-    int fd = mkstemp(part);
-    FILE *file = fd >= 0 ? fdopen(fd, "w") : NULL;
-    need(file != NULL, "cannot write %s", index);
-    fputs(
-        "<!doctype html><html><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        "<title>Spot candidates</title><style>body{background:#111;color:#ddd;font:13px system-ui;"
-        "margin:16px}a{color:#7cf}table{border-collapse:collapse}"
-        "td,th{padding:2px 8px;border-bottom:1px solid #333;text-align:left}"
-        "th{position:sticky;top:0;background:#181818}</style></head><body>",
-        file);
-    fprintf(file, "<h1>Circled spots: %zu circles, %d places</h1>", count,
-        json_object_object_length(places));
-    fputs(
-        "<p>A linked id has its surface rebuilt on m7 and read at every depth from -15 to +15.</p>"
-        "<table><tr><th>spot</th><th>scroll</th><th>sheet</th><th>place</th><th>cm²</th>"
-        "<th>covered</th><th>pieces</th><th>windings</th><th>main piece</th><th>status</th>"
-        "<th>verdicts</th></tr>",
-        file);
-    for (size_t i = 0; i < count; i++) {
-        size_t mark = a->used;
-        json_object *row = spots[i];
-        const char *id = jstr(row, "spot_id"), *status = site_string(row, "status");
-        need(site_name(id), "invalid spot ID in index");
-        fputs("<tr><td>", file);
-        if (exists(fmt(a, "%s/%s/manifest.json", root, id))) {
-            fprintf(file, "<a href=\"%s/index.html\">%s</a>", id, id);
-        } else {
-            fputs(id, file);
-        }
-        fprintf(file,
-            "</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
-            "<td>%lld</td><td>%zu</td><td>%s</td><td>%s</td><td>",
-            site_html_escape(a, jstr(row, "scroll")), site_html_escape(a, jstr(row, "page")),
-            site_html_escape(a, jstr(row, "place")), jstr(row, "area_cm2"),
-            jstr(row, "covered_share"), (long long)ji64(row, "n_pieces"),
-            site_items(jget(row, "windings")), jstr(row, "main_share"),
-            site_html_escape(a, status ? status : ""));
-        int seen = 0;
-        for (size_t j = 0; j < judged; j++) {
-            json_object *verdict = json_object_array_get_idx(verdicts, j);
-            if (!strcmp(id, jstr(verdict, "spot_id"))) {
-                fprintf(file, "%s%s: %s %lld", seen++ ? "; " : "",
-                    site_html_escape(a, jstr(verdict, "by")), jstr(verdict, "readable"),
-                    (long long)ji64(verdict, "letters"));
-            }
-        }
-        fputs("</td></tr>\n", file);
-        a->used = mark;
-    }
-    fputs("</table></body></html>", file);
-    int ok = !ferror(file);
-    need(!fclose(file) && ok && !rename(part, index), "cannot publish %s", index);
-    json_object_put(places);
-    json_object_put(catalogue);
-    json_object_put(verdicts);
-    a->used = saved;
-}
-
 static void spot_images(Arena *a, json_object *spot, json_object *document) {
     const char *work = spot_work(a, spot), *id = jstr(spot, "spot_id");
-    const char *root = fmt(a, "%s/website/sheets/spot-candidates", OUTPUTS);
-    const char *page = fmt(a, "%s/%s", root, id);
+    const char *folder = fmt(a, "%s/studies/spot-candidates/%s", OUTPUTS, id);
     json_object *records = jget(document, "pieces");
     json_object *recipe = json_read(fmt(a, "%s/reads/recipe.json", work));
     need(recipe != NULL, "the spot has no read recipe; run ./run.sh spots.pilot %s read", id);
@@ -678,7 +507,7 @@ static void spot_images(Arena *a, json_object *spot, json_object *document) {
         size_t mark = a->used;
         const char *name = spot_surfaces[i];
         json_object *layer = spot_image_surface(
-            a, spot, records, work, page, name, jget(read_by, name), manifest, reads);
+            a, spot, records, work, folder, name, jget(read_by, name), manifest, reads);
         if (layer) {
             json_object_object_add(surfaces, name, layer);
         }
@@ -702,10 +531,8 @@ static void spot_images(Arena *a, json_object *spot, json_object *document) {
     json_object_object_add(manifest, "pieces", pieces);
     json_object_object_add(manifest, "depths", json_object_get(jget(recipe, "depths")));
     json_object_object_add(manifest, "sides", json_object_get(jget(recipe, "sides")));
-    json_write(fmt(a, "%s/manifest.json", page), manifest);
-    write_file(fmt(a, "%s/index.html", page), spot_page, sizeof(spot_page) - 1);
+    json_write(fmt(a, "%s/manifest.json", folder), manifest);
     spot_write(a, "reads", reads);
-    spot_images_index(a, root);
     json_object_put(manifest);
     json_object_put(reads);
     json_object_put(recipe);

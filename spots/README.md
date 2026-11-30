@@ -1,6 +1,6 @@
 # spots
 
-The `spots` package rebuilds circled regions drawn with the viewer's **Spot** tool into continuous surfaces, runs multi-model ink sweeps across depths `-15` to `+15`, publishes review pages under `/sheets/spot-candidates/`, and stores human verdicts in Parquet tables.
+The `spots` package rebuilds circled regions drawn with the viewer's **Spot** tool into continuous surfaces, runs multi-model ink sweeps across depths `-15` to `+15`, exports JPEGs for offline review, and stores human verdicts in Parquet tables.
 
 ## Commands
 
@@ -23,7 +23,7 @@ Queue spot jobs on the Apple job board:
 ./run.sh board add spot-SPOT-read --gpu --engine --memory 5 --after spot-SPOT-build -- ./run.sh spots.pilot SPOT read images
 ```
 
-View results at `http://localhost:8765/sheets/spot-candidates/index.html` (arrow keys step through depths and stacks).
+The `images` stage saves JPEGs and a `manifest.json` under `data/outputs/studies/spot-candidates/SPOT/`.
 
 ## Method
 
@@ -46,5 +46,5 @@ View results at `http://localhost:8765/sheets/spot-candidates/index.html` (arrow
 | --- | --- |
 | `catalogue.c` | Reads mark logs, maps standing circles to pieces, and updates `spots`. |
 | `surfaces.c`, `flatten.c`, `reflatten.c` | Piece cropping, m7 snapping/growth, Kabsch reflattening, and 67-layer rendering. |
-| `sweep.c`, `images.c` | Depth-sweep inference, ensemble statistics, and sweep viewer pages. |
+| `sweep.c`, `images.c` | Depth-sweep inference, ensemble statistics, and JPEG exports. |
 | `pilot.c`, `spots.h` | Resumable per-spot orchestrator and Parquet/verdict database interface. |

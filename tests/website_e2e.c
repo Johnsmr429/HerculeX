@@ -450,6 +450,13 @@ int main(int argc, char **argv) {
     need(ji64(status, "read_scrolls") == 1 && jf64(status, "ink_cm2") == 4.2,
         "viewer status after reading differs");
     json_object_put(status);
+    const char *retired_files[] = {"index.html", "images/depth.jpg"};
+    for (size_t i = 0; i < sizeof(retired_files) / sizeof(*retired_files); i++) {
+        const char *retired = fmt(&a, "/sheets/spot-candidates/fixture/%s", retired_files[i]);
+        write_file(fmt(&a, "%s/website%s", output, retired), "legacy export", 13);
+        need(request(curl, &answer, fmt(&a, "%s%s", url, retired), NULL) == 404,
+            "the viewer served a retired spot export");
+    }
     const char *circle = "circles-PHerc0211/review/depths/1b68c2ba-new/3-depth-+0.png";
     const char *archived = "/submission/PHerc0211/work/depths/1b68c2ba-new";
     write_file(fmt(&a, "%s/website/sheets/%s", output, circle), "depth image", 11);
