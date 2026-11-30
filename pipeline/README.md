@@ -80,11 +80,15 @@ Base: built on HerculeX 90937f4, before v1.5. Our `.vcd3d.zarr` resolver fix was
 Check these in order, on brak's sheets, a HerculeX unwrap or any tifxyz of yours (`--surfaces PATH`), with your spot
 passed as `--spots`:
 
-1. **The context:** look at `claim_context.png` first. It shows the claim's reader over 5 × 5 cm round the 1 cm circle,
-   with the same display as `claim.png`, from the screen's own map. A real line of text continues past the circle; a blob
-   that stops at the circle's edge isn't a line. Grey with "surface ends here" is off the papyrus.
-   A HerculeX piece (`--surfaces hx`) is small, so its view is piece-limited and says so: for a wider view, run on brak's
-   sheets (`--surfaces brak`) or your own large tifxyz.
+1. **The context:** look at `claim_context.png` first: a real line of text continues past the 1 cm circle; a blob that
+   stops at its edge isn't a line. It shows the reader's map as white ink on black, smoothed 1 px and stretched over the
+   whole 5 × 5 cm view (not the circle), with no CT underneath, because on the PHerc0846B winner's letters our earlier
+   display (dark ink on the CT, levels from the circle) turned letters into blobs and this one shows them. A fast public
+   reader reads the view again at offsets −6 to +6 and the picture is the max over the three offsets with the highest
+   p99; that sharpens strokes, and it is display only: every number (claim p99, other order, controls, rank) stays the
+   depth-0 read. Grey with "surface ends here" is off the papyrus. A HerculeX piece (`--surfaces hx`) is small, so its
+   view is piece-limited and says so: for a wider view, run on brak's sheets (`--surfaces brak`) or your own large
+   tifxyz. `--display classic` and `--context-depths 0` bring back the earlier look and the single depth-0 map.
 2. **The control:** `OUT/control/CONTROL` must say PASS (known text read at AUC ≥ 0.85 through your machine's path). On
    FAIL, nothing else this machine draws means anything.
 3. **The other face:** the same spot read in the other stack order should read lower by 0.10. Real ink sits on one face;
@@ -101,8 +105,8 @@ passed as `--spots`:
    On PHerc0846A's inward side random blanks read as high as the candidates and the known text, so no PHerc0846A spot
    from this command is shown as letters (Blanks has the numbers).
 
-Then look at both orientations ("as seen from the scroll centre" and "mirrored"): letters read the right way round in only
-one. The crack ratio flags marks that follow cracks (2 or more). It flags sheet jumps; it doesn't fix them: conservative
+The context image is drawn in the reading orientation (Orientation, below); `claim.png` is still drawn both ways:
+letters read the right way round in only one. The crack ratio flags marks that follow cracks (2 or more). It flags sheet jumps; it doesn't fix them: conservative
 graph solves (cycle consistency, loop closure) avoid them upstream at a cost in surface area (sean, Discord #general,
 2026-11-25). Passing all of this says ink is likely; only a person
 reading letters makes a First Letters claim.
@@ -162,6 +166,13 @@ both faces are drawn and labelled.
   runs and labelled "up/down follows the scan's z axis; not checked against a winner's upright". The table was measured
   on pieces made at 90937f4. v1.5 merged PR #3 (every piece read along its centre-facing normal) and PR #5 (the layout
   never shows a piece mirrored), so v1.5's piece flipping may differ and its pieces would need the same check.
+
+- **The reading orientation (claim_context.png):** the context image is drawn as seen from the scroll centre (the
+  spot's handedness), with up from the table above. That one rule reproduces the known letters on every surface we
+  could check: the PHerc0846B winner's spot on brak's sheet (whose own grid shows the papyrus from outside, so it is
+  mirrored back), on HerculeX's piece there (which faces the centre but runs the other way along z, so it is turned
+  180°), and PHerc0306B, where it gives Prodigle's own top-to-bottom flip of his mesh. Where a scan's up/down isn't in
+  the table, the image shows the view both ways up, side by side; where a spot's handedness is unknown, both faces.
 
 HerculeX's `keep()` (its own ink reading keeps a window only with 40 GiB free, so a re-read on a full disk could pick up
 the earlier read's window; HerculeX 0055777) isn't in this command's path: stage 0 runs only HerculeX's `sheets` and

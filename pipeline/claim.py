@@ -109,7 +109,7 @@ def claim_one(argv, tries=3):
     raise SystemExit(f"claim: spots.claim failed {tries} times on {argv[0]}")
 
 
-def context_one(run_folder, folder, reader_name, side, out, mirror, turn, label):
+def context_one(run_folder, folder, reader_name, side, out, mirror, turn, label, display="wob", depths=None):
     """claim_context.png beside the claim (spots.context, in its own process like the claim); a failure is printed and
     leaves the claim's own files as they are."""
     import os
@@ -118,6 +118,8 @@ def context_one(run_folder, folder, reader_name, side, out, mirror, turn, label)
     argv = [str(run_folder), str(folder), "--reader", reader_name, "--side", side, "--out", str(out), "--face", label]
     argv += ["--mirror"] if mirror else []
     argv += ["--turn", str(turn)] if turn else []
+    argv += ["--display", display]
+    argv += [f"--context-depths={depths}"] if depths else []  # "=": the list starts with a minus
     done = subprocess.run([sys.executable, "-m", "spots.context", *argv], cwd=HERE, env=env, check=False)
     if done.returncode != 0:
         print("claim: no context image for", folder.name, out.name, flush=True)
@@ -402,7 +404,9 @@ def sheet_handedness(rows):
     }
 
 
-def run(run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, rate_usd_h=0.0):
+def run(
+    run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, rate_usd_h=0.0, display="wob", depths=None
+):
     """READER_NAME "all": every public reader in turn, then z-mean (calibrated on this run's blanks)."""
     import os
 
@@ -474,6 +478,8 @@ def run(run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, r
                 r["side"],
                 "--blank-label",
                 BLANK_LABEL,
+                "--display",
+                display,
             ]
             argv += ["--depth", "0"] if not circled else []
             argv += [f"--suffix={suffix}"] if suffix else []
@@ -493,7 +499,18 @@ def run(run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, r
             if not (out / "claim.json").exists():
                 claim_one([*argv, "--face", label + f"; {upright}" + (f"; surface {licence}" if licence else "")])
             if folder and not circled and not (out / "claim_context.png").exists():
-                context_one(run_folder, folder, reader_name, r["side"], out, mirror, turn, label + f"; {upright}")
+                context_one(
+                    run_folder,
+                    folder,
+                    reader_name,
+                    r["side"],
+                    out,
+                    mirror,
+                    turn,
+                    label + f"; {upright}",
+                    display,
+                    depths,
+                )
             sidecar = json.loads((out / "claim.json").read_text())
             faces.append(
                 {
@@ -527,6 +544,7 @@ def run(run_folder, reader_name="reader-v3", keep_stacks=False, spot_ids=None, r
         print(
             "claim", r["spot_id"], reader_name, r["side"], "handedness", hand, gallery[-1]["seconds"], "s", flush=True
         )
+    shutil.rmtree(run_folder / "context-scratch", ignore_errors=True)
     if not keep_stacks:
         for f in spots.glob("*/stacks"):
             shutil.rmtree(f, ignore_errors=True)

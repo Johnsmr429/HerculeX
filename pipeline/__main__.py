@@ -2,6 +2,7 @@
 
     ./run.sh pipeline SCROLL --scan SCAN [--surfaces hx|brak|TIFXYZ] [--out DIR] [--reader reader-v3] [--max-cm2 N]
                       [--scratch DIR] [--band-rows 128] [--tile-cols 256] [--keep-maps all|top] [--top 5] [--window-mm 10] [--blanks 3] [--keep-stacks] [--rate-usd-h X] [--no-claim] [--no-control]
+                      [--display wob|classic] [--context-depths -6,-4,-2,0,2,4,6|0]
 
     ./run.sh pipeline readers [list|fetch NAME|all] [--json]   the reader registry (spots.readers): source, revision,
                       sha256, licence and held-out AUC / AP of every public reader; fetch checks the sha256
@@ -209,6 +210,17 @@ def main(argv):
     a.add_argument("--pieces", help="screen only these pieces: a file of block/piece names, one per line")
     a.add_argument("--units", default="", help="hx: only these HerculeX units or height slabs, rows-AAAA-BBBB,...")
     a.add_argument("--keep-maps", choices=("all", "top"), default="all")
+    a.add_argument(
+        "--display",
+        choices=("wob", "classic"),
+        default="wob",
+        help="claim pictures: white ink on black over the whole view (default) or the earlier classic look",
+    )
+    a.add_argument(
+        "--context-depths",
+        default="-6,-4,-2,0,2,4,6",
+        help="claim_context.png: offsets read again (fast public readers), the max over the 3 highest; 0 = the screen map",
+    )
     a.add_argument("--top", type=int, default=5)
     a.add_argument("--window-mm", type=float, default=10.0)
     a.add_argument("--rate-usd-h", type=float)
@@ -280,7 +292,16 @@ def main(argv):
 
             run.step("spots", lambda: spot.run(out, x.blanks, 4.0, scratch))
             run.step(
-                "claim", lambda: claim.run(out, x.reader, x.keep_stacks, [s for s in x.spots.split(",") if s], rate)
+                "claim",
+                lambda: claim.run(
+                    out,
+                    x.reader,
+                    x.keep_stacks,
+                    [s for s in x.spots.split(",") if s],
+                    rate,
+                    x.display,
+                    x.context_depths,
+                ),
             )
         if x.keep_maps == "top":
             kept, freed = keep_top_maps(out)

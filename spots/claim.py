@@ -30,7 +30,11 @@ claim/claimlib_v2.py, MIT; its pre-registered rule A1.1 + A3), applied to one mo
     off-sheet flat blue-grey; holes under 300 px are plain page, so no gap of data can look like ink
 
 with the circle dashed, a 1 cm bar, and a header naming the scroll, scan, spot, surface, depth, side, model and rule. Nothing
-is drawn on the ink. The controls sheet shows the claim and each control at the claim's own z-scoring and levels, each
+is drawn on the ink. That is --display classic. The default (--display wob, 2026-11-30) draws the same reader map as white
+ink on black: smoothed by a Gaussian of 1 px, stretched from its 1st to its 99.5th percentile over the whole rendered view
+(not the circle), no CT underneath; on the PHerc0846B winner's letters the classic display turned letters into blobs and
+this one shows them. Every number in claim.json (raw p99, the dark shares, crack ratios) is computed as before, from the
+classic levels; only the pictures change. The controls sheet shows the claim and each control at the claim's own z-scoring and levels, each
 captioned with the share of its circle darker than half tone (d >= 0.5): the other stack order, the depth-shuffled planes,
 and every blank spot. claim.json beside the images holds every input's sha256, the levels, the control numbers and how
 long each stage took. Images and sidecar go to the spot's page folder, PAGES/SPOT/claim/.
@@ -66,6 +70,8 @@ HALF_TONE = 0.5
 HOLE_PX = 300
 SHUFFLE_SEED = 0
 CIRCLE = (40, 90, 220)
+WOB_SIGMA, WOB_LOW, WOB_HIGH = 1.0, 1.0, 99.5
+WOB_RULE = "{model} probability, Gaussian sigma 1 px, white on black, stretched p1..p99.5 over the whole view; no CT"
 RULE = "{model} z; L = 0.35 p99, H = p99, P = p99.9 of z in the circle; d = 0.85 clip((z-L)/(H-L)) + 0.15 clip((z-H)/(P-H))"
 CRACK_DARK_PC, CRACK_NEAR, CRACK_FAR, CRACK_MIN_FAR = 10, 5, 20, 2000
 
@@ -130,6 +136,32 @@ def rgb(d, bg, valid):
         small = np.isin(labels, np.flatnonzero(sizes < HOLE_PX) + 1)
     out[~valid] = OFF_SHEET
     out[small] = PAGE * 0.87
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def wob_levels(raw, valid):
+    """(low, high): the 1st and 99.5th percentiles of the smoothed map over the whole view's valid pixels."""
+    sm = smoothed(raw, valid)
+    v = sm[valid & np.isfinite(sm)]
+    if not v.size:
+        return 0.0, 1.0
+    low, high = np.percentile(v, [WOB_LOW, WOB_HIGH]).tolist()
+    return low, max(high, low + 1e-6)
+
+
+def smoothed(raw, valid):
+    """The map smoothed by a Gaussian of WOB_SIGMA px inside the valid pixels (normalised, so no edge darkening)."""
+    x = np.where(valid & np.isfinite(raw), raw, 0).astype(np.float32)
+    w = (valid & np.isfinite(raw)).astype(np.float32)
+    num, den = ndimage.gaussian_filter(x, WOB_SIGMA), ndimage.gaussian_filter(w, WOB_SIGMA)
+    return np.where(den > 1e-3, num / np.maximum(den, 1e-3), 0).astype(np.float32)
+
+
+def wob(raw, valid, low, high):
+    """White ink on black: the smoothed map stretched LOW..HIGH; off-sheet flat blue-grey, as in rgb()."""
+    g = np.clip((smoothed(raw, valid) - low) / (high - low), 0, 1) * 255
+    out = np.repeat(g[..., None], 3, axis=2)
+    out[~valid] = OFF_SHEET
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -339,6 +371,7 @@ def draw(
     timings=None,
     face=None,
     reader=None,
+    display="wob",
 ):
     """claim.png and claim_controls.png in FOLDER from the target's READER MAPS ({k: (2 sides, 1, H, W)}), the depth-shuffled
     maps SHUFFLED and BLANKS [(spot ID, Spot, maps)] ({k: (1, 1, H, W)}, read at SIDE); returns the sidecar."""
@@ -352,7 +385,8 @@ def draw(
     z = (real - mean) / sd
     lv = levels(z, target.circle)
     d = darkness(z, lv, target.mosaic.valid)
-    image = rgb(d, target.bg, target.mosaic.valid)
+    lo_hi = wob_levels(real, target.mosaic.valid)
+    image = wob(real, target.mosaic.valid, *lo_hi) if display == "wob" else rgb(d, target.bg, target.mosaic.valid)
     body = Image.fromarray(image)
     dashed_outline(ImageDraw.Draw(body), target.mosaic.outline.tolist(), CIRCLE)
     body = oriented(np.asarray(body), turn, mirror)
@@ -363,7 +397,9 @@ def draw(
     header = [
         f"{spot['scroll']}  scan {spot['scan']}  spot {spot['spot_id']}  ({spot['area_cm2']:.2f} cm2 circle, dashed)",
         f"HerculeX m7 surface, depth {depth:+d} (layer {MIDDLE + depth}), {side} order; ink by {reader.title} ({reader.licence}, sha256 {reader.sha256[:12]})",
-        f"display: {rule}; ink dark on the surface CT layer; nothing drawn on the ink",
+        f"display: {WOB_RULE.format(model=reader.title)}; nothing drawn on the ink"
+        if display == "wob"
+        else f"display: {rule}; ink dark on the surface CT layer; nothing drawn on the ink",
     ]
     footer = [
         f"{um:.2f} um per pixel; turn {turn}, mirror {mirror}{'; ' + face if face else ''}; HerculeX {commit}; spots.claim",
@@ -373,19 +409,23 @@ def draw(
     framed(body, header, footer, 1000 / um).save(folder / "claim.png")
 
     rows = [("the claim", d, target)]
+    pictures = {"the claim": real}
     raw = {"the claim": (real, target)}
     other_raw = laid(target.mosaic, maps, SIDES.index(other))
     wrong = (other_raw - mean) / sd
     rows.append((f"the other stack order ({other})", darkness(wrong, lv, target.mosaic.valid), target))
+    pictures[rows[-1][0]] = other_raw
     raw[rows[-1][0]] = (other_raw, target)
     shuf_raw = laid(target.mosaic, shuffled)
     shuf = (shuf_raw - mean) / sd
     rows.append((f"depth-shuffled planes (order {permutation})", darkness(shuf, lv, target.mosaic.valid), target))
+    pictures[rows[-1][0]] = shuf_raw
     raw[rows[-1][0]] = (shuf_raw, target)
     for blank_id, blank, b_maps in blanks:
         b_raw = laid(blank.mosaic, b_maps)
         bz = (b_raw - mean) / sd
         rows.append((f"{blank.label} {blank_id}", darkness(bz, lv, blank.mosaic.valid), blank))
+        pictures[rows[-1][0]] = b_raw
         raw[rows[-1][0]] = (b_raw, blank)
     probability = {label: raw_probability(m, where) for label, (m, where) in raw.items()}
     sheet, numbers, scoring, cracks = [], {}, {}, {}
@@ -411,7 +451,11 @@ def draw(
             fill=(15, 15, 15),
             font=cap_font,
         )
-        panel = Image.fromarray(rgb(dd, where.bg, where.mosaic.valid))
+        panel = Image.fromarray(
+            wob(pictures[label], where.mosaic.valid, *lo_hi)  # the claim's own stretch: like for like
+            if display == "wob"
+            else rgb(dd, where.bg, where.mosaic.valid)
+        )
         dashed_outline(ImageDraw.Draw(panel), where.mosaic.outline.tolist(), CIRCLE)
         if where.region is not where.circle:
             edge = where.region & ~ndimage.binary_erosion(where.region, iterations=3)
@@ -442,6 +486,10 @@ def draw(
         "z": {"mean": mean, "sd": sd},
         "levels": lv,
         "rule": rule,
+        "display": display,
+        "display_rule": WOB_RULE.format(model=reader.title) if display == "wob" else rule,
+        "display_stretch": {"p1": lo_hi[0], "p99.5": lo_hi[1]} if display == "wob" else None,
+        "numbers_rule": "every number here (raw p99, dark shares, crack ratios) uses the classic z levels, whatever the display",
         "display_source": "SirProdigle/pherc0306b-first-letters claim/claimlib_v2.py (MIT), rule A1.1 + A3, one model",
         "shuffle_permutation": permutation,
         "controls_circle_darker_than_half_tone": numbers,
@@ -497,6 +545,12 @@ def main(argv):
         "--blank-label",
         default="blank spot",
         help="how the blanks are captioned, e.g. 'blank by V3, not proven blank' where no ground truth says they are blank",
+    )
+    args.add_argument(
+        "--display",
+        choices=("wob", "classic"),
+        default="wob",
+        help="wob: white ink on black, p1..p99.5 over the view, sigma 1 (default); classic: the earlier dark-ink-on-CT look",
     )
     args.add_argument("--work", help="for a spot folder: where reads and the claim go (default: the folder itself)")
     a = args.parse_args(argv)
@@ -593,6 +647,7 @@ def main(argv):
         timings,
         reader=reader,
         face=a.face,
+        display=a.display,
     )
     timings["images"] = round(time.time() - began, 1)
     (folder / "claim.json").write_text(json.dumps(sidecar, indent=1))
