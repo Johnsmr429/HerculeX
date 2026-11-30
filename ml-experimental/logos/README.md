@@ -47,10 +47,20 @@ The figures are drawn by [`docs/source/logos/render.sh`](../../docs/source/logos
 
 ## Status
 
-- v0 trained on 26–27 November 2026 on one Colab L4 (the original run folder `data/outputs/runs/model/2026-11-26-v0` is a local training artifact not bundled in git).
+- v0 trained on 26–27 November 2026 on one Colab L4. Its pre-trained weights and held-out evaluation logs are in this folder (see [v0 weights](#v0-weights)); the rest of the run folder `data/outputs/runs/model/2026-11-26-v0` is a local training artifact not bundled in git.
 - Post-run changes make `dump` unmasked, save at every validation and on `SIGTERM` or `SIGINT`, and add `--all-labels`.
 - `model test` passes on an L4 and RTX 3090. The known `model model` gradient baseline is recorded in the log.
 - Whole-scroll inference and direct trace-pipeline integration remain unfinished.
+
+## v0 weights
+
+| File | Contents |
+| --- | --- |
+| `logos-v0-pre-50000-weights.ckpt` | Pre-training step 50,000 (masked CT reconstruction only), 39.9 MB, SHA-256 `aba4f09850ee74498c1834cb0c5535778fe3ae50d7febc0e62fe24fa55bc9cb2`. The header and all 10,725,541 weights are those of the original checkpoint; the AdamW moments are zero and the hard-mining state is empty. |
+| `v0-mid-30000-eval.json` | `model eval` of mid-training step 30,000 on all 7,448 held-out records (its `step` field reads 0). |
+| `v0-mid-val.jsonl`, `v0-pre-val.jsonl` | Fixed held-out validation every 5,000 steps of mid- and pre-training. |
+
+Only the reconstruction head of these weights is trained. Copy the file to `$MODEL_ROOT/runs/pre/step-50000.ckpt` and run `train.sh mid STEPS` to post-train from it. Mid-training resets the moments of any pre-training checkpoint, so it starts exactly as from the full 119.5 MB checkpoint; continuing pre-training from this file starts with fresh moments. The mid-training step-30,000 checkpoint behind the scores in [LOG.md](LOG.md) was deleted.
 
 ## Final architecture
 
@@ -161,7 +171,7 @@ cd ml-experimental/logos
 bash labels.sh "$MODEL_ROOT/raw" kaggle-surface
 bash prep.sh all                       # builds tools, pulls labels, builds bench + labelled + eval + unlabelled shards
 bash build.sh model && "$MODEL_ROOT/bin/model" test
-bash train.sh pre 50000                # or copy pre/step-50000.ckpt into $MODEL_ROOT/runs/pre/ to warm-start mid
+bash train.sh pre 50000                # or copy logos-v0-pre-50000-weights.ckpt to $MODEL_ROOT/runs/pre/step-50000.ckpt to warm-start mid
 bash chain.sh                          # rebuilds Kaggle shard with fixed 16-bit scaling, runs mid + eval + dump
 ```
 
@@ -251,3 +261,4 @@ Before another training run:
 | `scrolls.sh`, `stitch.py`, `boxes.py`, `slabs.py`, `curves.py` | Whole-scan boxes and result rendering. |
 | `build.sh`, `colab.sh` | Native builds and Colab operation. |
 | `LOG.md` | Training history, v0 measurements and known failures. |
+| `logos-v0-pre-50000-weights.ckpt`, `v0-*.json`, `v0-*.jsonl` | v0 pre-trained weights and held-out evaluation logs. |

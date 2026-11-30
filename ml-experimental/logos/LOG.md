@@ -16,8 +16,10 @@ by default.
 | Pre-training | Unlabelled CT from 31 scans: 86,817 training slabs and 2,807 held out | Reconstruction only; AdamW, peak learning rate `1e-3`, cosine to `1e-5` | 50,000 |
 | Mid-training | 1,152 instance-cube slabs, 2,584 winding-point slabs, 480 fibre slabs, 86,817 unlabelled slabs and 12,141 Kaggle slabs | From pre step 50,000; shares `0.35,0.25,0.1,0.15,0.15`; peak learning rate `3e-4` | Stopped at 36,600 of 50,000 |
 
-Mid-training was stopped by hand. The last checkpoint is step 30,000 at learning rate `1.07e-4`; steps 30,001–36,600
-were not saved. Validation at step 35,000 is the only surviving evidence from that interval.
+Mid-training was stopped by hand. The last saved checkpoint was step 30,000 at learning rate `1.07e-4`; it was later
+deleted, and steps 30,001–36,600 were never saved. Its evaluation survives as `v0-mid-30000-eval.json`, and
+validation at step 35,000 is the only surviving evidence from the later interval. The pre-training step-50,000 weights
+are kept as `logos-v0-pre-50000-weights.ckpt` (see the [README](README.md#v0-weights)).
 
 ### Architecture that produced v0
 
@@ -72,7 +74,7 @@ The fixed validation set contained 480 held-out slabs.
 | 30k, saved | 0.943 | 0.772 | 0.184 | 0.317 | 0.985 |
 | 35k, not saved | 0.947 | 0.790 | 0.430 | 0.346 | 0.957 |
 
-Step 30,000 on all 7,448 held-out records:
+Step 30,000 on all 7,448 held-out records (`v0-mid-30000-eval.json`):
 
 | Data | Result |
 | --- | --- |
@@ -109,7 +111,7 @@ unmasked.
 
 | Path below `2026-11-26-v0/` | Contents |
 | --- | --- |
-| `pre/step-*.ckpt`, `mid/step-*.ckpt` | Weights, optimiser moments and hard-mining state. |
+| `pre/step-*.ckpt` | Pre-training weights, optimiser moments and hard-mining state. The mid-training checkpoints were deleted. |
 | `pre/`, `mid/` `train.jsonl`, `val.jsonl`, `gpu.csv` | Training, validation and GPU logs. |
 | `mid/eval.json` | Step 30,000 evaluated on every held-out record. |
 | `mid/dump/` | Held-out CT, sheet probability, winding, labels and points. |
