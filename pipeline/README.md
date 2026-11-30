@@ -1,13 +1,14 @@
 # Sift
 
-![Sift's Reader v3 draw on known text from PHerc0841, the check it runs before anything else, with a 1 cm scale bar](images/known-text-0841.png)
-*Sift's draw on known text from PHerc0841 (Reader v3), the check every run starts with.*
+![Sift's 5 x 5 cm view of known text from PHerc0841, read by Argus V3, round the 1 cm spot it draws; lines of writing run past the circle](images/known-text-0841-context.png)
+*Sift's 5 × 5 cm view round a spot it draws, on known text from PHerc0841 (Argus V3): real lines run past the circle.*
 
 I kept hitting the same wall with HerculeX unwraps and brak's sheets: thousands of cm² and no idea where to look. Sift is
 one command on top of HerculeX that screens the surfaces you give it with the fast readers (Reader v3, Argus V3, ScribblePU), ranks
 every window, and draws the top spots in the First Letters format, with Studio or jeff's fine-tune if you want them. Each
-spot comes with its checks beside it: the other face of the sheet, shuffled depth, random windows from the same sheet,
-and a known-text read before anything else so you know your machine is reading right.
+spot comes with a 5 × 5 cm view round it, so you can see whether a stroke carries on into a line, and its checks beside
+it: the other face of the sheet and shuffled depth, with a known-text read before anything else so you know your machine
+is reading right.
 
 You look at ten spots instead of a slab. A 99.76 cm² run took 31 minutes on a rented RTX 3090 and cost $0.15; a 99.63 cm²
 run took 1.04 h on an M5 Pro Mac (HerculeX's own Apple lane) for $0.
@@ -16,6 +17,7 @@ To test it I wrote each test down before running it, then gave it the part of ea
 saying where the sheet was. On 0306B it put the prize sheet 2nd and 4th of 1,510 windows; on 0846B, 1st and 10th of 901.
 A second, larger search hit 0306B and 0846B again. On 0846A the first search missed; a second search over the whole slab
 ranked the prize sheet above the rest, but put just one of its windows in the top ten, short of a hit.
+The prize-sheet windows it ranked pass the other-face check in 11 of 12 readings; the one that fails is named below.
 
 ```
 git clone https://github.com/comoke/HerculeX && cd HerculeX
@@ -29,7 +31,8 @@ Run one of the two setup lines; the pipeline command itself needs no lane. On an
 
 Built on HerculeX (Adam Betka), Reader v3 and ScribblePU (domenicor046, KLAVIS on Discord), Argus V3
 ([Louis De Puyfontaine (ruiconte)](https://huggingface.co/ruiconte/argus-v3)), Studio (Priyank Aranke) and brak's
-sheets. Every number, test and limit is below.
+sheets. To retrain or fine-tune a reader on a 12 GB card or a Mac, see
+[first-letters-12gb](https://github.com/comoke/first-letters-12gb). Every number, test and limit is below.
 
 ---
 
@@ -96,15 +99,19 @@ passed as `--spots`:
    FAIL, nothing else this machine draws means anything.
 3. **The other face:** the same spot read in the other stack order should read lower by 0.10. Real ink sits on one face;
    noise and cracks show on both. This is the fastest real-versus-noise check (KLAVIS's reverse-face test).
+   Known text passes it in every run we have (Reader v3 +0.21 to +0.30 on three known spots; Argus V3 +0.150 and
+   ScribblePU mirrored +0.206 on PHerc0841 w00). About 1 in 5 random windows of a written sheet pass it too (8 of 38,
+   Reader v3, on the side the screen ranked them), so a pass filters out most windows; it doesn't prove letters.
    It's also why every spot is scored in both orders instead of one being guessed: on scroll segments, where both ends of
    the window are papyrus, the air-side texture rule in EconLearn's
    [villa PR #2748](https://github.com/ScrollPrize/villa/pull/2748) measured first-to-last texture ratios of 1.00 to 1.36
    (three segments from two scrolls) against its 2× bar, so it couldn't pick the depth order there.
-4. **The shuffle:** the depth-shuffled planes should read near blank. Ink that survives shuffling isn't layered ink.
-5. **The blanks:** your claim's raw p99 against the best random blank's (`raw_probability` in `claim.json`), with a 0.10
-   margin. This guards against noise on sparse sheets; it isn't proof of text. On a segment covered in writing,
-   same-segment random windows aren't blank, so the margin can fail on real text: the PHerc0841 w00 known-text crop
-   clears its own segment's best random window by only 0.004, against the 0.10 margin (the table under Blanks).
+4. **The shuffle:** the depth-shuffled planes should read well below the claim. Ink that survives shuffling isn't layered ink.
+5. **The random windows (context, not a verdict):** where your claim's raw p99 sits among random windows of its sheet
+   (`raw_probability` in `claim.json`). This was a pass/fail margin (best random window + 0.10) until 11-30, when
+   addendum 16 retired it as a gate, because it rejects known text: on a sheet covered in writing, random windows hold
+   ink too. The PHerc0841 w00 known-text crop clears its own segment's best random window by only 0.004, and the
+   PHerc0846B winner's own letters spot reads above 17 of 19 random windows, not all 19 (the tables under Blanks).
    On PHerc0846A's inward side random blanks read as high as the candidates and the known text, so no PHerc0846A spot
    from this command is shown as letters (Blanks has the numbers).
 
@@ -190,6 +197,15 @@ of the planned area, or when the median ratio is more than 10% off on either axi
 planned pieces read 0.993 to 1.038, and 1 of 1,500 random pieces (a 3.3 mm2 sliver) is off.
 
 ## Blanks
+
+**Retired as a gate (addendum 16, 2026-11-30).** The random-blank margin below rejects known text: the 11-25 table shows
+the PHerc0841 w00 crop clearing its own segment's best random window by 0.004 and PHerc0306B fd13d776 by 0.097, and
+addendum 12 (11-27) found the PHerc0846B winner's letters spot above 17 of 19 random windows. On a written scroll a random
+window isn't blank. So from 11-30 the claim rule's other conjunct stands alone, unchanged: the other stack order + 0.10.
+The random windows stay on every controls sheet as context (a rank), with no verdict. The retirement was decided after the
+rediscovery verdicts below were seen, so the face-check results there are recorded values under the surviving conjunct,
+read from the original claim files; nothing was re-run or re-tuned, and no further claim rule is added before a set of
+papyrus certified free of ink exists. The tables below are kept as recorded.
 
 Every claim is shown against two blank sets of the same count, labelled on the controls sheet and in `gallery.json`:
 
@@ -284,15 +300,7 @@ pieces, all 45 truth pieces), the search ranked the prize sheet in the top 10 at
 were already in the first run's top 10. The four are separate spots on the sheet. It is not enriched beyond the top 10
 either: the best AUC, 0.5281, has p 0.716 after the search.
 
-The HIT is a ranking result, not a reading. On Argus V3 the claim step's blank control doesn't separate on these two
-windows: raw p99 0.946 (rank 2) and 0.947 (rank 4) against 0.931 for the best of three random blanks, where the rule
-needs +0.10. It doesn't separate on known text either: the PHerc0841 w00 crop in the same run reads 0.954 against 0.931.
-The dark share isn't used for this: it has no registered rule, and it separates known text from same-sheet blanks on
-the PHerc0306B fd13d776 yardstick (Reader v3) but barely on PHerc0841, and in this run (Argus V3) it doesn't separate
-either: the PHerc0841 w00 crop reads 12.4% against 12.0%, and both windows read under their blanks (3.9% and 10.2%
-against 13.3% and 12.8%). The test is in-sample on PHerc0306B (the +0.10 margin was
-set on this sheet's fd13d776 spot), and no PHerc0306B spot image from this command is presented as letters. Same-sheet
-random blanks fail the margin on both known-text yardsticks as well (Blanks, above).
+The HIT is a ranking result, not a reading. The face check on these windows is in the table after PHerc0846B below.
 
 **PHerc0846B: HIT across 8 arms.** Run on part of the slab of PHerc0846B that holds the prize sheet: 580 of its 6,216
 pieces (683.6 of 2,983.5 cm²), holding 13 of its 142 truth pieces ([what was screened](#selection-as-run), below); 901
@@ -306,11 +314,35 @@ pieces, all 142 truth pieces), the search ranked the prize sheet in the top 10 a
 prize-sheet windows was already in the first run's top 10. They are four separate spots, two of which touch along a
 tile seam. It is not enriched beyond the top 10: the best AUC, 0.5338, has p 0.511 after the search.
 
-This HIT is a ranking result, not a reading, too. On the registered blank rule the claim step fails on both windows:
-raw p99 0.954 (rank 1) and 0.926 (rank 10) against 0.912 for the best of three random blanks (+0.042 and +0.013, where
-the rule needs +0.10), and the PHerc0841 w00 crop's known text in the same run has the same margin (0.954 against
-0.912). As a descriptive number only, with no registered rule and not a pass, the rank-1 window's dark share is 15.5%
-against 6.2% for its highest blank. No PHerc0846B spot image from this command is presented as letters.
+This HIT is a ranking result, not a reading, too.
+
+**The face check on the prize-sheet windows** (other stack order + 0.10, the claim rule's surviving conjunct after
+addendum 16; values read from the claim files of 11-26 and 11-27, raw p99 inside the 1 cm circle):
+
+| run (reader) | window | claim p99 | other order | margin | face check |
+|---|---|---|---|---|---|
+| 0306B first (Argus V3) | rank 2 | 0.946 | 0.843 | +0.103 | pass, by 0.003 |
+| 0306B first (Argus V3) | rank 4 | 0.947 | 0.377 | +0.570 | pass |
+| 0846B first (Argus V3) | rank 1 | 0.954 | 0.870 | +0.084 | **fail** |
+| 0846B first (Argus V3) | rank 10 | 0.926 | 0.746 | +0.180 | pass |
+| 0306B second (Argus V3) | rank 2 (first-run rank 2) | 0.946 | 0.843 | +0.103 | pass, by 0.003 |
+| 0306B second (Argus V3) | rank 3 (first-run rank 4) | 0.947 | 0.377 | +0.570 | pass |
+| 0306B second (Argus V3) | rank 6 | 0.935 | 0.416 | +0.520 | pass |
+| 0306B second (Argus V3) | rank 8 | 0.937 | 0.478 | +0.460 | pass |
+| 0846B second (ScribblePU mirrored) | rank 4 (first-run rank 1) | 0.834 | 0.672 | +0.162 | pass |
+| 0846B second (ScribblePU mirrored) | rank 8 | 0.778 | 0.577 | +0.201 | pass |
+| 0846B second (ScribblePU mirrored) | rank 9 | 0.789 | 0.465 | +0.323 | pass |
+| 0846B second (ScribblePU mirrored) | rank 10 | 0.797 | 0.559 | +0.237 | pass |
+| PHerc0841 w00 known text, the three Argus V3 runs | | 0.954 | 0.805 | +0.150 | pass |
+| PHerc0841 w00 known text, 0846B second run (ScribblePU mirrored) | | 0.848 | 0.642 | +0.206 | pass |
+
+12 readings of 9 distinct prize-sheet windows: 11 pass and 1 fails. The failure is PHerc0846B's best-ranked window on
+Argus V3 (+0.084); the same window passes under ScribblePU mirrored in the second run (+0.162). Top-10 windows off the
+prize sheet pass at similar rates (0306B first run 3 of 8, 0846B first run 6 of 8; second runs 1 of 6 and 4 of 6), so the
+check doesn't favour the prize sheet: it's a filter for face-specific signal, not evidence that a window is on a prize
+sheet, and Sift surfaces that signal in unread places too. On 0846B's random windows the screen's chosen side often has
+the lower circle p99 (12 of 19 read higher on the other side), so the screen score and the claim statistic can disagree
+about which face is inked. A pass says ink is likely; only a person reading letters makes a claim.
 
 **PHerc0846A: MISS across 8 arms.** The first run screened 87 of the slab's 1,806 pieces (135.5 of 709.1 cm²), holding
 9 of its 76 truth pieces ([what was screened](#selection-as-run), below). No arm reached the bar: search p 0.40 for the
@@ -464,6 +496,10 @@ from the PHerc0846A winners' write-up; the blank calibration and every control a
 held-out PHerc0841 an averaged ensemble read below Reader v3 alone.
 
 Reader V4 (domenicor046, [github.com/DomRusso2/reader-v4](https://github.com/DomRusso2/reader-v4), MIT, released 11-28; checkpoint sha256 d3bf96b9…) is the same network as Reader v3, so it drops in as a checkpoint swap with no code change: `./run.sh ink.model.models add reader-v4 "Reader V4" reader-v4.pth`, then `--reader reader-v4`. Run that way through `pipeline.control` on 11-28, it passed the known-text control at AUC 0.857 (other order 0.520), against Reader v3's 0.866 (0.614) on the same machine and crop. It trained on Reader v3's corpus (PHerc0139, 0814, 0500P2, 0009B, 0343P and 0172), not on PHerc0841. It isn't part of any registered search above.
+
+What the default readers trained on, per their cards and code (pinned): Reader v3 and Argus V3 on PHerc0139, 0814,
+0500P2, 0009B, 0343P, 0172, 1667 and Paris 4 (Argus V3 never on PHerc0841 or 1447); ScribblePU on hand marks on PHerc0139,
+0814, 1667 and Paris 4. None lists PHerc0306B or PHerc0846B; ScribblePU's card shows a PHerc0306B row as its test example.
 
 ## Related work
 
