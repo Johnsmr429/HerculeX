@@ -255,6 +255,7 @@ read_ink() {
 
 page() {
     local faces=$runs/root/$level/faces/level-0$suffix folder name
+    local site=${HERCULEX_SITE:-http://127.0.0.1:8765}
     ./run.sh runner.keep_faces "$faces" "$runs/faces/level-0$suffix"
     HERCULEX_OUTPUTS=$runs/root HERCULEX_INK_MODEL=$model HERCULEX_SITE=http://127.0.0.1:1 \
         ./run.sh runner.review_page "$scroll" "$scan"
@@ -273,6 +274,8 @@ page() {
     ln -sfn "$folder" "$outputs/website/sheets/$name"
     ./run.sh card "$name" "$scroll" --fit "trace 1.6" --surface \
         "${UNROLL_SURFACE:-curl $(printf '%+d' "$(setting curl)")}"
+    ./run.sh viewer.sheet_tiles --verify "$outputs/website/sheets/$name" "level/$scroll/$scan" "${site%/}"
+    printf 'Viewer: %s/sheets/%s/index.html\n' "${site%/}" "$name"
 }
 
 all() {

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "../stitch_backend.h"
 #include "stitch_source.h"
@@ -716,8 +717,14 @@ static void metal_close(HxStitchDevice *g) {
 }
 
 const HxStitchBackend *hx_stitch_backend(void) {
-    static const HxStitchBackend api = {metal_open, metal_close, metal_name, metal_timed,
-        metal_report, metal_unit, metal_units_drop, metal_seam, metal_rays, metal_emit_open,
-        metal_emit_bridges, NULL, metal_emit_rows, metal_emit_close, 8000000};
+    static HxStitchBackend api = {metal_open, metal_close, metal_name, metal_timed, metal_report,
+        metal_unit, metal_units_drop, metal_seam, metal_rays, metal_emit_open, metal_emit_bridges,
+        NULL, metal_emit_rows, metal_emit_close, 8000000};
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      double bytes = (double)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE);
+      if (bytes > 0 && bytes <= 24 * 0x1p30)
+          api.batch_surfels = 4000000;
+    });
     return &api;
 }

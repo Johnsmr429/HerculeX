@@ -3535,7 +3535,8 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "stitch: device emit failed\n");
                     return 1;
                 }
-                printf("stitch: CUDA emit failed for sheets %d..%d, CPU lane\n", b0, b1);
+                printf("stitch: %s emit failed for sheets %d..%d, using CPU\n",
+                    hx_stitch_backend()->name(gpu), b0, b1);
             }
         }
 #endif

@@ -28,12 +28,12 @@ Typical PHerc1545 (9.362 µm) footprint: ~21 GB unit graphs, ~3 GB stitched piec
 ## Quick start
 
 ```sh
-./run.sh catalog PHerc0826
-./run.sh curl PHerc0826 SCAN SIGN
-./run.sh unwrap --mode m7 --queue PHerc0826:SCAN
-./run.sh board status
+./run.sh unwrap --queue --curl SIGN SCROLL
+./run.sh serve
 ```
 
+- Supply the verified curl sign, `1` or `-1`. Add `--umbilicus SOURCE` to select a specific installed centerline. Use `SCROLL:SCAN` to override the catalog scan choice.
+- Watch the Apple queue with `./run.sh board status`. The page job prints the finished viewer URL.
 - Omit `--queue` to run all stages (`plan → trace → stitch → layout → root → read → page`) in the foreground.
 - Use `--from STAGE` (`plan|trace|stitch|layout|root|read|page`) to resume without overwriting earlier stages (for example, `./run.sh unwrap --queue --from read SCROLL:SCAN`).
 - Add `--rotate180` to rotate the strip 180° when a scroll reads upside down.
@@ -81,7 +81,7 @@ Run a slab stage with `./run.sh unroll --mode m7 SCROLL SCAN STAGE [ARGS]`. The 
 | `UNROLL_INK` | `reader-v3` | Ink model for `read` and `page` (see `./run.sh models`). |
 | `UNROLL_MODE` | `m7` | Select `m7` or `level`. The command-line selector takes precedence. |
 | `UNROLL_M7_SOURCE` | `published` | Select `ct` to run native m7. Its graphs and runs use the `m7-ct` suffix. |
-| `UNROLL_TRACE_IO` | `auto` | CUDA accepts `stream` or `file` for published m7. Apple prefetches one slab ahead on the file path. |
+| `UNROLL_TRACE_IO` | `auto` | CUDA accepts `stream` or `file` for published m7. Apple prefetches sparse slabs and reuses the previous slab's overlapping Zarr chunks. |
 | `UNROLL_LAYOUT` | `native` | Select `python` for the reference strip layout. |
 | `HERCULEX_STACK_SAMPLER` | `texture` on CUDA | Select `cpu` for reference trilinear depth sampling. |
 | `UNROLL_PAGE` | Level page name with `-level` → `-trace` | Viewer page name. |
@@ -99,7 +99,7 @@ Common tunable flags: `stitch --bridge N` (default `3` grid cells = 24 voxels), 
 ## Hardware lanes
 
 - **CUDA (Linux)** builds the architectures supported by the installed toolkit, including native 4090 and 5090 targets with CUDA 12.8. Trace uses GPU crests, tiled edges, patches, ray queries and resident winding solves. Each seeded draw reuses the same graph. Stitch flattens on GPU. Use `--require-device` for verification, or select individual CPU reference passes with `--no-cuda-crest`, `--no-cuda-graph`, `--no-cuda-patches` or `--no-cuda-flow`.
-- **Apple silicon** uses Metal for tile crests, seam and radial queries, bridges and row emission. The host solves windings and flattens meshes in double precision. MPSGraph runs native m7.
+- **Apple silicon** uses Metal for tile crests, seam and radial queries, bridges and row emission. The host solves windings and flattens meshes in double precision. Metal stitching on machines with up to 24 GiB defaults to four million surfels per batch. MPSGraph runs native m7.
 - **Colab:** `colab/drive.sh up SESSION L4` provisions a GPU runtime instead of the default CPU High-RAM box; run `colab/keepalive.sh SESSION` to prevent idle GPU disconnects.
 
 ## Outputs and formats
@@ -125,7 +125,7 @@ Common tunable flags: `stitch --bridge N` (default `3` grid cells = 24 voxels), 
 
 | File | Role |
 | --- | --- |
-| `unwrap.sh` | Top-level `./run.sh unwrap` CLI wrapper (`--queue`, `--from`, `--rotate180`). |
+| `unwrap.sh` | Top-level `./run.sh unwrap` CLI wrapper. |
 | `pipeline.sh` | Orchestrates all `unroll` stages. |
 | `trace.c`, `trace_apple/`, `trace_cuda/` | Tiled crest extraction and slab graphs. |
 | `stitch.c`, `stitch_apple/`, `stitch_cuda/` | Inter-slab matching, winding reconciliation and surface emission. |

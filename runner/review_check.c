@@ -133,7 +133,7 @@ static int verify(
         asprintf(&href, "%s/index.html", name) < 0 ||
         asprintf(&start, "%s/sheets/index.html", base) < 0 ||
         asprintf(&viewer, "%s/index.html", page) < 0 ||
-        asprintf(&marks, "%s/marks?scan=%s", base, scan) < 0) {
+        asprintf(&marks, "%s/marks?scan=%s&page=%s", base, scan, part) < 0) {
         goto done;
     }
     if (!get(curl, start, 3L, &reply)) {

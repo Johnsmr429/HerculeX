@@ -27,6 +27,7 @@ def run(names):
     model = os.getenv("UNROLL_MODE", "m7")
     infer = os.getenv("UNROLL_M7_SOURCE") == "ct"
     trace = Path("runtime/bin/unroll-trace")
+    apple_slabs = sys.platform == "darwin" and not infer
     fetch_args, predict_args = [], []
     trace_args = shlex.split(os.getenv("UNROLL_TRACE_ARGS", ""))
     if os.getenv("UNROLL_ANCHOR") == "1":
@@ -38,6 +39,8 @@ def run(names):
         work / "axis.json",
         work / "papyrus_mask_L4.npz",
     ]
+    if apple_slabs:
+        inputs.append(HERE / "trace_apple" / "slabs.py")
     if infer:
         library = Path(subprocess.check_output(["./run.sh", "paths", "library"], text=True).strip())
         url = ct_url(library / "catalog/metadata.json", cfg)
@@ -78,7 +81,13 @@ def run(names):
             with log.open("w") as stream:
                 subprocess.run(args, stdout=stream, stderr=subprocess.STDOUT, check=True)
 
-        def fetch(name):
+        def fetch(index):
+            name = pending[index]
+            overlap = []
+            if apple_slabs:
+                overlap = ["--apple-overlap", Path(tmp) / "m7-overlap"]
+                if index + 1 < len(pending):
+                    overlap += ["--next-unit", pending[index + 1]]
             return pool.submit(
                 command,
                 [
@@ -91,14 +100,15 @@ def run(names):
                     "--work",
                     work,
                     *fetch_args,
+                    *overlap,
                 ],
                 logs / f"{name}.fetch.log",
             )
 
-        future = fetch(pending[0]) if pending else None
+        future = fetch(0) if pending else None
         for i, name in enumerate(pending):
             current = future
-            future = fetch(pending[i + 1]) if i + 1 < len(pending) else None
+            future = fetch(i + 1) if i + 1 < len(pending) else None
             slab = Path(tmp) / f"{name}.npy"
             surface = Path(tmp) / "surface.npy" if infer else slab
             unit = plan[name]

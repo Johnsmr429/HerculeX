@@ -115,12 +115,11 @@ Trace selects the hardware lane at build time. Both lanes use the same graph, su
 git clone https://github.com/adambetka2/HerculeX.git
 cd HerculeX
 ./run.sh setup
-./run.sh catalog PHerc0826
-./run.sh curl PHerc0826 SCAN SIGN
-./run.sh unwrap PHerc0826:SCAN
+./run.sh unwrap --queue --curl SIGN SCROLL
+./run.sh serve
 ```
 
-Use the scan ID from `catalog` and a hand-verified curl. Curl is `1` when radius grows with `atan2(y − cy, x − cx)`, or `-1` when it shrinks. Slab planning uses the published m7 mask at scan resolutions of 7.5–10.0 µm. A custom surface Zarr can be supplied to `plan --m7 URL`. Level mode works directly from CT. Both require an umbilicus. [Curl and centerlines](unroll/winding/README.md#curl-and-umbilicus)
+The catalog picks the scan when you pass a scroll name. Pass `SCROLL:SCAN` to choose another scan. Curl is `1` when radius grows with `atan2(y − cy, x − cx)`, or `-1` when it shrinks. Use `--umbilicus SOURCE` to select an installed centerline. Slab planning uses the published m7 mask at scan resolutions of 7.5–10.0 µm. A custom surface Zarr can be supplied to `plan --m7 URL`. Level mode works directly from CT. Both require an umbilicus. [Curl and centerlines](unroll/winding/README.md#curl-and-umbilicus)
 
 Run `./run.sh setup spots` before using the spot tools that need DuckDB.
 

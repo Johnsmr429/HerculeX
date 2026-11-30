@@ -137,7 +137,8 @@ static int command_fixture(int argc, char **argv) {
         need(!unlink(face) || errno == ENOENT, "cannot consume fixture face");
     } else {
         need(!strcmp(argv[0], "board") || !strcmp(argv[0], "unroll.winding.run_levels") ||
-                !strcmp(argv[0], "card"),
+                !strcmp(argv[0], "unroll.winding.umbilicus") || !strcmp(argv[0], "curl") ||
+                !strcmp(argv[0], "card") || !strcmp(argv[0], "viewer.sheet_tiles"),
             "unexpected command: %s", argv[0]);
     }
     return 0;
@@ -205,9 +206,9 @@ int main(int argc, char **argv) {
     need(resolved && strlen(resolved) < sizeof(fixture), "fixture path too long");
     snprintf(fixture, sizeof(fixture), "%s", resolved);
     free(resolved);
-    const char *scripts[] = {
-        "pipeline.sh", "unwrap.sh", "units.py", "trace_stream.py", "atlas_plan.py", "fetch.py"};
-    for (int i = 0; i < 6; i++) {
+    const char *scripts[] = {"pipeline.sh", "unwrap.sh", "units.py", "trace_stream.py",
+        "atlas_plan.py", "fetch.py", "trace_apple/slabs.py"};
+    for (size_t i = 0; i < sizeof(scripts) / sizeof(*scripts); i++) {
         Bytes code = read_file(&memory, fmt(&memory, "%s/unroll/%s", source, scripts[i]));
         const char *target = at(fmt(&memory, "unroll/%s", scripts[i]));
         write_file(target, code.data, code.size);
@@ -276,6 +277,9 @@ int main(int argc, char **argv) {
     need(strstr(audit(0, "unroll", "--help"), "Usage:"), "missing pipeline help");
     audit(2, "unwrap", "--unknown");
     audit(2, "unwrap", "S:");
+    audit(2, "unwrap", "--curl", "0", "S");
+    audit(2, "unwrap", "--umbilicus", "--queue", "S");
+    audit(2, "unwrap", "--from", "read", "--curl", "1", "S");
     audit(2, "unwrap", "S:V", "--from", "invalid");
     setenv("HX_AUDIT_FETCH_FAIL", "missing", 1);
     setenv("HX_AUDIT_TRACE_FAIL", "broken", 1);
@@ -307,7 +311,13 @@ int main(int argc, char **argv) {
     text(at("commands.jsonl"), "");
     setenv("UNROLL_PAGE", "a-page", 1);
     setenv("UNROLL_TRACE_ARGS", "--a 1 --b 2", 1);
-    audit(0, "unwrap", "--queue", "--rotate180", "S:V");
+    audit(0, "unwrap", "--queue", "--rotate180", "--curl", "-1", "--umbilicus", "drobkov", "S");
+    const char *configured = (char *)read_file(&memory, at("commands.jsonl")).data;
+    const char *axis = strstr(configured, "[\"unroll.winding.umbilicus\",\"S\",\"V\",\"drobkov\"]");
+    const char *curl = strstr(configured, "[\"curl\",\"S\",\"V\",\"-1\"]");
+    const char *first_job = strstr(configured, "[\"board\",\"add\"");
+    need(axis && curl && first_job && axis < curl && curl < first_job,
+        "unwrap did not configure the chosen scan before queuing it");
     unsetenv("UNROLL_PAGE");
     unsetenv("UNROLL_TRACE_ARGS");
     json_object *queued = jobs();
@@ -363,6 +373,13 @@ int main(int argc, char **argv) {
             S_ISLNK(page.st_mode) &&
             exists(at("data with spaces/outputs/website/sheets/sheet-S-1keV-trace/index.html")),
         "publication did not link a fresh viewer root");
+    const char *published = (char *)read_file(&memory, at("commands.jsonl")).data;
+    const char *verified = strstr(published, "[\"viewer.sheet_tiles\",\"--verify\"");
+    json_object *review = verified ? json_tokener_parse(verified) : NULL;
+    need(review && position(review, "level/S/V") == 3 &&
+            position(review, "http://127.0.0.1:8765") == 4,
+        "publication did not verify the linked viewer");
+    json_object_put(review);
     audit(0, "unwrap", "--from", "page", "S:V");
     setenv("UNROLL_INK", "other", 1);
     audit(0, "unwrap", "--from", "read", "S:V");

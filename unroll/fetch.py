@@ -63,14 +63,14 @@ def drop_cache(fd, offset, length):
             pass
 
 
-def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
+def fetch_box(url, box, out_path, workers=32, mask=None, zero=True, apple_overlap=None, next_z=None):
     (z0, z1), (y0, y1), (x0, x1) = box
     (cz, cy, cx), fill, compressor = zarr_layout(url)
     Z, Y, X = z1 - z0, y1 - y0, x1 - x0
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     if os.path.exists(out_path):
         os.remove(out_path)
-    f = open(out_path, "wb")
+    f = open(out_path, "w+b" if apple_overlap is not None else "wb")
     npy_fmt.write_array_header_1_0(f, {"descr": "|u1", "fortran_order": False, "shape": (Z, Y, X)})
     data_off = f.tell()
     if Z * Y * X > 0:
@@ -86,6 +86,19 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
     local = threading.local()
     open_conns = []
     conn_lock = threading.Lock()
+    cache = None
+    if apple_overlap is not None:
+        if mask is None or not zero:
+            raise ValueError("Apple slab fetching requires a papyrus mask")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from trace_apple.slabs import OverlapCache, completed_chunks, write_sparse_slab
+
+        keep = range(0)
+        if next_z is not None:
+            start = max(z0 // cz, next_z[0] // cz)
+            end = min((z1 - 1) // cz, (next_z[1] - 1) // cz)
+            keep = range(start, end + 1)
+        cache = OverlapCache(apple_overlap, keep)
 
     def thread_conn():
         conn = getattr(local, "conn", None)
@@ -127,15 +140,19 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
                     return r.read()
         raise RuntimeError(f"HTTP {resp.status}")
 
+    def decode_chunk(raw):
+        if raw is None:
+            return None
+        data = decompress(raw, cz * cy * cx) if compressor else np.frombuffer(raw, dtype=np.uint8)
+        return data.reshape(cz, cy, cx)
+
     def get_chunk(key):
         gz, gy, gx = key
         for attempt in range(6):
             try:
-                raw = read_chunk(gz, gy, gx)
-                if raw is None:
-                    return key, None
-                data = decompress(raw, cz * cy * cx) if compressor else np.frombuffer(raw, dtype=np.uint8)
-                return key, data.reshape(cz, cy, cx)
+                if cache is not None:
+                    return key, cache.read(key, read_chunk, decode_chunk)
+                return key, decode_chunk(read_chunk(gz, gy, gx))
             except urllib.error.HTTPError as e:
                 if e.code in (403, 404):
                     return key, None
@@ -162,6 +179,22 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
         mx1 = min((sx1 - 1) // 16, mask_shape[2] - 1)
         return bool(mask[mz0 : mz1 + 1, my0 : my1 + 1, mx0 : mx1 + 1].any())
 
+    def blocks(results, sz0, sz1):
+        for (gz, gy, gx), arr in results:
+            if arr is None:
+                continue
+            sy0, sy1 = max(y0, gy * cy), min(y1, (gy + 1) * cy)
+            sx0, sx1 = max(x0, gx * cx), min(x1, (gx + 1) * cx)
+            yield (
+                slice(sy0 - y0, sy1 - y0),
+                slice(sx0 - x0, sx1 - x0),
+                arr[
+                    sz0 - gz * cz : sz1 - gz * cz,
+                    sy0 - gy * cy : sy1 - gy * cy,
+                    sx0 - gx * cx : sx1 - gx * cx,
+                ],
+            )
+
     t0 = time.time()
     hits = skipped = kept_vox = total_vox = 0
     plane = Y * X
@@ -178,21 +211,31 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
                             slab_keys.append((gz, gy, gx))
                         else:
                             skipped += 1
+                if cache is not None:
+                    if slab_keys:
+                        results = completed_chunks(ex, get_chunk, slab_keys, workers)
+                        z_cells = np.minimum(np.arange(sz0, sz1) // 16, mask_shape[0] - 1)
+                        found, kept, sampled = write_sparse_slab(
+                            f,
+                            data_off + (sz0 - z0) * plane,
+                            (sz1 - sz0, Y, X),
+                            blocks(results, sz0, sz1),
+                            mask,
+                            z_cells,
+                            yi,
+                            xi,
+                        )
+                        hits += found
+                        kept_vox += kept
+                        total_vox += sampled
+                    continue
                 slab = np.full((sz1 - sz0, Y, X), 0 if mask is not None else fill, dtype=np.uint8)
                 if slab_keys:
                     futures = [ex.submit(get_chunk, key) for key in slab_keys]
-                    for fut in concurrent.futures.as_completed(futures):
-                        (_, gy, gx), arr = fut.result()
-                        if arr is None:
-                            continue
+                    results = (future.result() for future in concurrent.futures.as_completed(futures))
+                    for y, x, arr in blocks(results, sz0, sz1):
                         hits += 1
-                        sy0, sy1 = max(y0, gy * cy), min(y1, (gy + 1) * cy)
-                        sx0, sx1 = max(x0, gx * cx), min(x1, (gx + 1) * cx)
-                        slab[:, sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0] = arr[
-                            sz0 - gz * cz : sz1 - gz * cz,
-                            sy0 - gy * cy : sy1 - gy * cy,
-                            sx0 - gx * cx : sx1 - gx * cx,
-                        ]
+                        slab[:, y, x] = arr
                 if mask is not None and zero:
                     for iz in range(sz1 - sz0):
                         inside = mask[min((sz0 + iz) // 16, mask_shape[0] - 1)][np.ix_(yi, xi)]
@@ -203,6 +246,8 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
                 f.write(memoryview(slab))
                 f.flush()
                 drop_cache(f.fileno(), data_off + (sz0 - z0) * plane, (sz1 - sz0) * plane)
+        if cache is not None:
+            cache.prune()
     finally:
         f.close()
         for conn in open_conns:
@@ -218,7 +263,7 @@ def fetch_box(url, box, out_path, workers=32, mask=None, zero=True):
     return kept_vox, total_vox
 
 
-def fetch_unit(work, name, out_path, workers=32, url=None, zero=True):
+def fetch_unit(work, name, out_path, workers=32, url=None, zero=True, apple_overlap=None, next_unit=None):
     work = Path(work)
     plan = {u["name"]: u for u in json.loads((work / "units_plan.json").read_text())}
     u = plan[name]
@@ -228,7 +273,11 @@ def fetch_unit(work, name, out_path, workers=32, url=None, zero=True):
     shape = tuple(m["shape"])
     mask = np.unpackbits(m["mask"], axis=-1)[..., : shape[2]].astype(bool)
     t = time.time()
-    kept, total = fetch_box(url, ((z0, z1), (y0, y1), (x0, x1)), out_path, workers=workers, mask=mask, zero=zero)
+    next_z = (plan[next_unit]["z0"], plan[next_unit]["z1"]) if next_unit is not None else None
+    kept, total = fetch_box(
+        url, ((z0, z1), (y0, y1), (x0, x1)), out_path, workers=workers, mask=mask,
+        zero=zero, apple_overlap=apple_overlap, next_z=next_z,
+    )
     print(f"masked {name}: kept {kept} of {total} m7 voxels ({time.time() - t:.1f}s)", flush=True)
 
 
@@ -244,6 +293,8 @@ def main():
     unit.add_argument("--workers", type=int, default=32)
     unit.add_argument("--url", help="another uint8 zarr level, such as the CT, instead of the m7 prediction")
     unit.add_argument("--chunks-only", action="store_true", help="skip chunks outside the papyrus but keep voxels")
+    unit.add_argument("--apple-overlap", help="write sparse slabs and reuse adjacent Zarr chunks in this folder")
+    unit.add_argument("--next-unit", help="keep the chunks needed for this planned unit in the overlap folder")
     box = sub.add_parser("box", help="any box of a zarr level, unmasked")
     box.add_argument("url")
     box.add_argument("box", help="z0:z1,y0:y1,x0:x1")
@@ -251,7 +302,10 @@ def main():
     box.add_argument("--workers", type=int, default=32)
     args = ap.parse_args()
     if args.mode == "unit":
-        fetch_unit(args.work, args.name, args.out, args.workers, args.url, not args.chunks_only)
+        fetch_unit(
+            args.work, args.name, args.out, args.workers, args.url, not args.chunks_only,
+            args.apple_overlap, args.next_unit,
+        )
     else:
         ranges = tuple(tuple(int(v) for v in part.split(":")) for part in args.box.split(","))
         fetch_box(args.url, ranges, args.out, args.workers)
