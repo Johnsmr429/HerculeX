@@ -2,7 +2,7 @@
 
     ./run.sh pipeline.brak SCROLL --scan SCAN --run RUN [--max-cm2 N] [--band-rows 128] [--tile-cols 256]
 
-The sheet (Hugging Face broekzak/herculex_sheets, SCROLL/SCROLL-hx5-SCAN/tifxyz: x.tif, y.tif, z.tif, float32, uncompressed,
+The sheet (Hugging Face broekzak/herculex_sheets at the pinned revision BRAK_REV, SCROLL/SCROLL-hx5-SCAN/tifxyz: x.tif, y.tif, z.tif, float32, uncompressed,
 one strip, grid scale 1/16) is read by HTTP range, only the rows of the bands taken; nothing else of it is downloaded.
 Bands of --band-rows grid rows are taken top-down, each cut into tiles of --tile-cols columns with >= 5% valid nodes, until
 --max-cm2 of tile area is reached (0: the whole sheet). Each tile is a HerculeX-style piece the screen reads unchanged:
@@ -31,8 +31,19 @@ import tifffile
 
 from scans.chunks.resolve_scan import array_root
 
-HF = "https://huggingface.co/datasets/broekzak/herculex_sheets/resolve/main"
+REPO = "https://huggingface.co/datasets/broekzak/herculex_sheets"
 API = "https://huggingface.co/api/datasets/broekzak/herculex_sheets"
+# brak moved every sheet from SCROLL-hx5-SCAN to SCROLL-hx6-SCAN on 2026-11-30 (hx5 to old/), so main no longer holds the
+# hx5 paths. Every registered result is on hx5: the default is pinned to revision 06fe915 (2026-11-22, "README: PHerc0175B
+# hx5 complete"), the last one before the move. --surfaces-rev main (or another sha) overrides it.
+BRAK_REV = "06fe915fb2dc1e3826df665644ea3559f3bb5dfd"
+SHEET = "{scroll}-hx5-{scan}"
+
+
+def sheet_urls(scroll, scan, rev=BRAK_REV):
+    """(sheet name, base URL of its tifxyz files, tree API URL), all at revision REV."""
+    name = SHEET.format(scroll=scroll, scan=scan)
+    return name, f"{REPO}/resolve/{rev}/{scroll}/{name}/tifxyz", f"{API}/tree/{rev}/{scroll}/{name}"
 
 
 def get_once(url, r0, r1):
@@ -140,16 +151,15 @@ def finish(out, row, seconds):
     return out
 
 
-def run(scroll, scan, run_folder, max_cm2=0.0, band_rows=128, tile_cols=256, min_valid=0.05):
-    """brak's sheet of SCROLL/SCAN, read by HTTP range one band at a time, cut into pieces up to MAX_CM2."""
+def run(scroll, scan, run_folder, max_cm2=0.0, band_rows=128, tile_cols=256, min_valid=0.05, rev=BRAK_REV):
+    """brak's sheet of SCROLL/SCAN at revision REV, read by HTTP range one band at a time, cut into pieces up to MAX_CM2."""
     out = Path(run_folder) / "surfaces"
     if (out / "DONE").exists():
         print(f"brak: done already ({out})", flush=True)
         return out
-    name = f"{scroll}-hx5-{scan}"
-    base = f"{HF}/{scroll}/{name}/tifxyz"
-    with urllib.request.urlopen(f"{API}/tree/main/{scroll}/{name}", timeout=120) as f:
-        sheet_commit = f.headers.get("X-Repo-Commit")
+    name, base, tree = sheet_urls(scroll, scan, rev)
+    with urllib.request.urlopen(tree, timeout=120) as f:
+        sheet_commit = f.headers.get("X-Repo-Commit") or rev
     W, H, off, e = header(f"{base}/x.tif")
     url, um_vox = scan_um(scroll, scan)
     out.mkdir(parents=True, exist_ok=True)
@@ -170,6 +180,7 @@ def run(scroll, scan, run_folder, max_cm2=0.0, band_rows=128, tile_cols=256, min
         "source": "brak",
         "sheet": name,
         "sheet_commit": sheet_commit,
+        "sheet_rev": rev,
         "max_cm2": max_cm2,
         "area_cm2": round(total, 2),
         "pieces": n,
@@ -228,8 +239,11 @@ def main(argv):
     a.add_argument("--max-cm2", type=float, default=0)
     a.add_argument("--band-rows", type=int, default=128)
     a.add_argument("--tile-cols", type=int, default=256)
+    a.add_argument(
+        "--surfaces-rev", default=BRAK_REV, help=f"brak's dataset revision (default the pinned {BRAK_REV[:7]}; main)"
+    )
     x = a.parse_args(argv)
-    run(x.scroll, x.scan, x.run, x.max_cm2, x.band_rows, x.tile_cols)
+    run(x.scroll, x.scan, x.run, x.max_cm2, x.band_rows, x.tile_cols, rev=x.surfaces_rev)
 
 
 if __name__ == "__main__":

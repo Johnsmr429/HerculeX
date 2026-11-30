@@ -41,6 +41,9 @@ One command, from a scroll's surfaces to controlled claim images:
 ./run.sh pipeline SCROLL --scan SCAN --surfaces hx|brak|TIFXYZ --out DIR --scratch DIR --max-cm2 N [--reader reader-v3|argus-v3|scribble-pu|z-mean|all|studio|jeff-sub8] [--spots ID,...]
 ```
 
+`--surfaces brak` reads brak's hx5 sheets at the pinned dataset revision 06fe915 (every registered result is on hx5; brak
+moved his sheets to hx6 on 2026-11-30); `--surfaces-rev main` or another revision overrides it.
+
 Every claim says whether it is reproducible from public material: each spot's `SUBMISSION.md` lists the CT, surface and
 reader (URL, sha256, licence), the exact command and the code's commit, and says **NOT PUBLIC** in bold when any input
 isn't.

@@ -196,7 +196,8 @@ def public_inputs(spot, run_folder, scroll_row):
     private = []
     if source == "brak":
         surface = (
-            f"https://huggingface.co/datasets/broekzak/herculex_sheets/tree/main/{spot['spot']['scroll']}/"
+            f"https://huggingface.co/datasets/broekzak/herculex_sheets/tree/"
+            f"{scroll_row.get('sheet_rev') or scroll_row.get('sheet_commit') or 'main'}/{spot['spot']['scroll']}/"
             f"{scroll_row.get('sheet')} (CC BY-NC 4.0)"
         )
     elif source == "hx":

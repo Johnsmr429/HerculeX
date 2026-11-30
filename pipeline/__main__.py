@@ -2,7 +2,7 @@
 
     ./run.sh pipeline SCROLL --scan SCAN [--surfaces hx|brak|TIFXYZ] [--out DIR] [--reader reader-v3] [--max-cm2 N]
                       [--scratch DIR] [--band-rows 128] [--tile-cols 256] [--keep-maps all|top] [--top 5] [--window-mm 10] [--blanks 3] [--keep-stacks] [--rate-usd-h X] [--no-claim] [--no-control]
-                      [--display wob|classic] [--context-depths -6,-4,-2,0,2,4,6|0]
+                      [--display wob|classic] [--context-depths -6,-4,-2,0,2,4,6|0] [--surfaces-rev REV]
 
     ./run.sh pipeline readers [list|fetch NAME|all] [--json]   the reader registry (spots.readers): source, revision,
                       sha256, licence and held-out AUC / AP of every public reader; fetch checks the sha256
@@ -211,6 +211,11 @@ def main(argv):
     a.add_argument("--units", default="", help="hx: only these HerculeX units or height slabs, rows-AAAA-BBBB,...")
     a.add_argument("--keep-maps", choices=("all", "top"), default="all")
     a.add_argument(
+        "--surfaces-rev",
+        default=None,
+        help="--surfaces brak: brak's dataset revision (default: pipeline.brak.BRAK_REV, the hx5 sheets; or main)",
+    )
+    a.add_argument(
         "--display",
         choices=("wob", "classic"),
         default="wob",
@@ -279,7 +284,12 @@ def main(argv):
         elif x.surfaces == "brak":
             from pipeline import brak
 
-            run.step("surfaces", lambda: brak.run(x.scroll, x.scan, out, x.max_cm2, x.band_rows, x.tile_cols))
+            run.step(
+                "surfaces",
+                lambda: brak.run(
+                    x.scroll, x.scan, out, x.max_cm2, x.band_rows, x.tile_cols, rev=x.surfaces_rev or brak.BRAK_REV
+                ),
+            )
         else:
             from pipeline import surfaces
 
