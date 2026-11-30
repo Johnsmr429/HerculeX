@@ -1,6 +1,7 @@
 # Sift
 
-![Every ranked window of the first search on PHerc0306B and PHerc0846B as a tick, prize-sheet windows coloured, the top 10 bracketed](images/rank-strip.png)
+![Sift's Reader v3 draw on known text from PHerc0841, the check it runs before anything else, with a 1 cm scale bar](images/known-text-0841.png)
+*Sift's draw on known text from PHerc0841 (Reader v3), the check every run starts with.*
 
 I kept hitting the same wall with HerculeX unwraps and brak's sheets: thousands of cm² and no idea where to look. Sift is
 one command on top of HerculeX that screens the surfaces you give it with the fast readers (Reader v3, Argus V3, ScribblePU), ranks
