@@ -17,7 +17,8 @@ To test it I wrote each test down before running it, then gave it the part of ea
 saying where the sheet was. On 0306B it put the prize sheet 2nd and 4th of 1,510 windows; on 0846B, 1st and 10th of 901.
 A second, larger search hit 0306B and 0846B again. On 0846A the first search missed; a second search over the whole slab
 ranked the prize sheet above the rest, but put just one of its windows in the top ten, short of a hit.
-The prize-sheet windows it ranked pass the other-face check in 11 of 12 readings; the one that fails is named below.
+The prize-sheet windows it ranked pass the other-face check in 11 of 12 readings, as do about 1 in 5 random windows of a
+written sheet, so a pass filters rather than proves; the one that fails is named below.
 
 ```
 git clone https://github.com/comoke/HerculeX && cd HerculeX
@@ -31,7 +32,7 @@ Run one of the two setup lines; the pipeline command itself needs no lane. On an
 
 Built on HerculeX (Adam Betka), Reader v3 and ScribblePU (domenicor046, KLAVIS on Discord), Argus V3
 ([Louis De Puyfontaine (ruiconte)](https://huggingface.co/ruiconte/argus-v3)), Studio (Priyank Aranke) and brak's
-sheets. To retrain or fine-tune a reader on a 12 GB card or a Mac, see
+sheets. To retrain or fine-tune a reader on a 12 GB card, and run it on a Mac, see
 [first-letters-12gb](https://github.com/comoke/first-letters-12gb). Every number, test and limit is below.
 
 ---
@@ -344,7 +345,10 @@ prize sheet pass at similar rates (0306B first run 3 of 8, 0846B first run 6 of 
 check doesn't favour the prize sheet: it's a filter for face-specific signal, not evidence that a window is on a prize
 sheet, and Sift surfaces that signal in unread places too. On 0846B's random windows the screen's chosen side often has
 the lower circle p99 (12 of 19 read higher on the other side), so the screen score and the claim statistic can disagree
-about which face is inked. A pass says ink is likely; only a person reading letters makes a claim.
+about which face is inked. On PHerc0306B two of these windows are in-sample for the +0.10 margin, which was set on the
+fd13d776 known-text spot: the rank-2 window's centre is 5.4 mm from it (their 1 cm circles overlap) and the second run's
+rank 8 is 0.6 mm from it. Rank 4 (17.7 mm) is clear of it. A pass says ink is likely; only a person reading
+letters makes a claim.
 
 **PHerc0846A: MISS across 8 arms.** The first run screened 87 of the slab's 1,806 pieces (135.5 of 709.1 cm²), holding
 9 of its 76 truth pieces ([what was screened](#selection-as-run), below). No arm reached the bar: search p 0.40 for the
