@@ -125,6 +125,9 @@ static int command_fixture(int argc, char **argv) {
     const char *suffix = model && strcmp(model, "reader-v3") ? fmt(&memory, "-%s", model) : "";
     const char *base = getenv("HERCULEX_OUTPUTS");
     if (!strcmp(argv[0], "ink")) {
+        const char *expected = getenv("HX_AUDIT_BRICKS");
+        const char *bricks = getenv("HERCULEX_BRICKS");
+        need(!expected || (bricks && !strcmp(expected, bricks)), "reader ignored its CT store");
         if (getenv("HX_AUDIT_READ_FAIL")) {
             return 4;
         }
@@ -364,7 +367,11 @@ int main(int argc, char **argv) {
     json_object_put(queued);
     const char *keep = at("runs with spaces/root/keep");
     text(keep, "existing read");
+    setenv("HERCULEX_BRICKS", at("external bricks"), 1);
+    setenv("HX_AUDIT_BRICKS", at("external bricks"), 1);
     audit(0, "unwrap", "--from", "read", "S:V");
+    unsetenv("HERCULEX_BRICKS");
+    unsetenv("HX_AUDIT_BRICKS");
     need(equals(keep, "existing read") &&
             equals(at("runs with spaces/faces/level-0/ink.png"), "reader-v3"),
         "read resume lost its earlier outputs");

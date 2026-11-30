@@ -247,8 +247,9 @@ root() {
 }
 
 read_ink() {
-    mkdir -p "$runs/bricks"
-    HERCULEX_OUTPUTS=$runs/root HERCULEX_BRICKS=$runs/bricks HERCULEX_INK_MODEL=$model \
+    local bricks=${HERCULEX_BRICKS:-$runs/bricks}
+    mkdir -p "$bricks"
+    HERCULEX_OUTPUTS=$runs/root HERCULEX_BRICKS=$bricks HERCULEX_INK_MODEL=$model \
         HERCULEX_KEEP_STACKS=0 HERCULEX_FETCH_AHEAD_GIB=${HERCULEX_FETCH_AHEAD_GIB:-60} \
         HERCULEX_UNITS=${1:-} ./run.sh ink "$scroll" "$scan"
 }

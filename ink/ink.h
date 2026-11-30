@@ -1119,8 +1119,10 @@ typedef struct {
 } Stage;
 
 static Arena piece_arena(Stage *g, const Job *j) {
-    if (g->scratch && j->columns >= g->spill_columns)
-        return ink_file_arena(g->scratch, 64 * GB);
+    if (g->scratch && j->columns >= g->spill_columns) {
+        size_t capacity = (size_t)j->columns * 96 + GB;
+        return ink_file_arena(g->scratch, capacity > 64 * GB ? capacity : 64 * GB);
+    }
     return arena(64 * GB);
 }
 
@@ -2004,6 +2006,7 @@ int ink_command(int argc, char **argv) {
             ink_is_current(&g, j, &a);
         if (!done) {
             j->columns = columns_of(&a, j);
+            need(j->columns <= INT32_MAX, "%s needs to be split before ink reading", j->folder);
             widest = j->columns > widest ? j->columns : widest;
             jobs[left++] = *j;
         }

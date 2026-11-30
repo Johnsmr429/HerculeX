@@ -79,6 +79,7 @@ Run a slab stage with `./run.sh unroll --mode m7 SCROLL SCAN STAGE [ARGS]`. The 
 | `UNROLL_WORK` | `data/library/cache/unroll/SCROLL-SCAN` | Work directory (plan, masks, unit graphs, logs). |
 | `UNROLL_RUNS` | `data/outputs/runs/unroll/SCROLL-SCAN` | Run directory (pieces, layout, HerculeX root, bricks, faces). |
 | `UNROLL_INK` | `reader-v3` | Ink model for `read` and `page` (see `./run.sh models`). |
+| `HERCULEX_BRICKS` | `RUNS/bricks` | Put temporary level-0 CT stores on a drive with room for the current and next bands. |
 | `UNROLL_MODE` | `m7` | Select `m7` or `level`. The command-line selector takes precedence. |
 | `UNROLL_M7_SOURCE` | `published` | Select `ct` to run native m7. Its graphs and runs use the `m7-ct` suffix. |
 | `UNROLL_TRACE_IO` | `auto` | CUDA accepts `stream` or `file` for published m7. Apple prefetches sparse slabs and reuses the previous slab's overlapping Zarr chunks. |
