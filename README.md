@@ -130,7 +130,7 @@ CUDA toolkit is outside `/usr/local/cuda`.
 
 `./run.sh unwrap --queue SCROLL:SCAN` schedules the default m7 pipeline on the Apple board. Select `--mode level` for direct CT segmentation. `--from read` resumes at ink inference. `--rotate180` turns a slab-based layout. A whole read can download several hundred gigabytes of CT. Set `HERCULEX_DATA` to place the data on another drive. [Stages and settings](unroll/README.md)
 
-After `layout` and `root`, `./run.sh unroll --mode m7 SCROLL SCAN preview-page` publishes the full strip sampled from the CT atlas. Start `./run.sh serve` and open <http://localhost:8765/sheets/index.html>.
+Start `./run.sh serve` and open <http://localhost:8765/sheets/index.html>.
 
 ## Use the viewer
 

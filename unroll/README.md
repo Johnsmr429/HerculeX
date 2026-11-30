@@ -64,7 +64,6 @@ Run a slab stage with `./run.sh unroll --mode m7 SCROLL SCAN STAGE [ARGS]`. The 
 | `stitch [--partial] [OPT...]` | Run `unroll-stitch` across planned units (requires complete set unless `--partial`). | `RUNS/pieces/piece-NNNN/`, `record.json` | 24 min (M1 Pro) |
 | `layout [OPT...]` | Run native parallel strip placement. | `RUNS/layout/{scroll_layout,layout_stats}.json` | Full-scan native timing pending |
 | `preview [--rotate180]` | Render strip from the CT atlas without running ink. | `RUNS/layout/preview.png`, `preview_overview.jpg` | 2 min |
-| `preview-page` | Sample every rooted mesh from the matching CT atlas and publish one raw CT layer at mesh spacing. | `website/sheets/sheet-SCROLL-SCAN-MODE-ct-preview/` | — |
 | `root [--rotate180]` | Materialize HerculeX outputs root. | `RUNS/root/` | 2 min |
 | `read [UNITS]` | Run `./run.sh ink` on all or named band units. | `RUNS/root/.../faces/`, `RUNS/bricks/` | 4.1 h (Reader v3) / 7.2 h (Reader-PU) |
 | `page` | Compose tiles, publish viewer page, add start-page card. | `RUNS/root/website/`, `RUNS/faces/` | 5 min |

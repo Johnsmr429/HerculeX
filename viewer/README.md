@@ -19,12 +19,10 @@ Stage 7 builds the local WebGL2 scroll viewer (`website/sheets/NAME/` in outputs
 ./run.sh viewer.survey_status SCROLL SCAN
 ./run.sh viewer.window_proposals SCROLL SCAN
 ./run.sh viewer.refresh_viewers                         # update viewer UI controls without recomposing tiles
-./run.sh unroll --mode m7 SCROLL SCAN preview-page         # publish the full rooted strip sampled from the CT atlas
 ./run.sh viewer.overview PAGE OUT.jpg [--width 2400]    # render whole sheet as one JPEG
 ./run.sh viewer.atlas_build everything|pages|bodies|renders|segment_maps|segment_scores|match_letters|letter_cards|letter_windows|fragments|compare|alphabet_examples
 ```
 
-- CT preview pages have one `ct-atlas` layer at the mesh spacing. Their placement and piece links resolve to the source run for viewer marks and spot reconstruction.
 - `publish` accepts faces read on either lane (`apple` or `cuda`) whose digest matches current code or `ink/reading/same_output_models.txt`.
 - Never edit the start page or viewer HTML by hand. Use `./run.sh card PAGE` to register non-pipeline pages in `website/sheets/cards.json` (`--remove` unregisters). Titles follow `scroll · ink model · surface · date`.
 - Open `http://localhost:8765/sheets/index.html` for the start page, `/sheets/PAGE/index.html` for archived pages, or `/atlas/` for Atlas pages.
