@@ -2,6 +2,8 @@
   <img src="docs/images/herculex-hero.png" width="100%" alt="HerculeX" />
 </div>
 
+> **Sift starts here: [pipeline/README.md](pipeline/README.md).** One command on top of HerculeX that ranks where to look for ink on an unwrap and draws the top spots with their checks.
+
 HerculeX is a framework for the virtual unwrapping of the carbonized Herculaneum scrolls from X-ray CT. It turns a scroll's scan into flat, measurable sheets of papyrus, reads their ink, and serves the result in a local viewer where you and your agents can inspect and label it. It runs on Apple silicon or on Linux with NVIDIA GPUs, and a whole scroll fits on one MacBook Pro.
 
 - **Raw CT in, readable sheet out.** HerculeX needs no manual segmentation, published meshes or surface predictions. It finds the papyrus in the CT and unwraps it automatically.

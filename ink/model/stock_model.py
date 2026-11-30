@@ -3,6 +3,7 @@
 import hashlib
 import importlib
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -46,17 +47,33 @@ def checkpoint_hash(path):
     return model.copy()
 
 
+def _git(folder, *args, check=False, **kwargs):
+    """Git in FOLDER, trusted whoever owns it (a checkout made by another user, such as root in a container)."""
+    return subprocess.run(["git", "-c", f"safe.directory={folder}", "-C", str(folder), *args], check=check, **kwargs)
+
+
+def _healthy(folder):
+    """Whether FOLDER is a complete checkout of the pinned revision with the sparse path in place."""
+    head = _git(folder, "rev-parse", "HEAD", capture_output=True, text=True)
+    return head.returncode == 0 and head.stdout.strip() == COMMIT and (folder / "vesuvius" / "src").is_dir()
+
+
 def source():
-    """The inference code at its pinned revision."""
-    if not SOURCE.exists():
-        subprocess.run(
-            ["git", "clone", "--filter=blob:none", "--sparse", "https://github.com/ScrollPrize/villa.git", str(SOURCE)],
-            check=True,
-        )
-        subprocess.run(["git", "-C", str(SOURCE), "sparse-checkout", "set", "vesuvius"], check=True)
-        subprocess.run(["git", "-C", str(SOURCE), "checkout", "--detach", COMMIT], check=True)
-    if subprocess.check_output(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True).strip() != COMMIT:
-        raise RuntimeError(f"Ink code is not at {COMMIT}: {SOURCE}")
+    """The inference code at its pinned revision, cloned again whenever the checkout is missing or incomplete."""
+    if SOURCE.exists() and _healthy(SOURCE):
+        return SOURCE / "vesuvius" / "src"
+    shutil.rmtree(SOURCE, ignore_errors=True)
+    part = SOURCE.with_name(SOURCE.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    subprocess.run(
+        ["git", "clone", "--filter=blob:none", "--sparse", "https://github.com/ScrollPrize/villa.git", str(part)],
+        check=True,
+    )
+    _git(part, "sparse-checkout", "set", "vesuvius", check=True)
+    _git(part, "checkout", "--detach", COMMIT, check=True)
+    if not _healthy(part):
+        raise RuntimeError(f"Ink code is not at {COMMIT}: {part}")
+    part.rename(SOURCE)
     return SOURCE / "vesuvius" / "src"
 
 

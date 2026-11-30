@@ -20,8 +20,11 @@ def base_name(key):
 
 
 def pick_ct(folders):
-    masked = [f for f in folders if "-masked" in f]
-    return (masked or folders)[0]
+    """The plain masked zarr v2 volume, never the zarr v3 .vcd3d.zarr copy that sorts first and the chunk store cannot read."""
+    readable = [f for f in folders if ".vcd3d." not in f] or folders
+    masked = [f for f in readable if f.rstrip("/").endswith("-masked.zarr")]
+    masked = masked or [f for f in readable if "-masked" in f]
+    return (masked or readable)[0]
 
 
 def from_listing(sample, scan):

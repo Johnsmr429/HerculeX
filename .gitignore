@@ -23,3 +23,6 @@ __pycache__/
 *.bin
 *.mlpackage/
 *.mlmodelc/
+# Sift's Try-it run (pipeline/README.md)
+out/
+scratch/

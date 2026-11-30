@@ -8,6 +8,14 @@ case "${1:-}" in
         ;;
     setup)
         lane=${HERCULEX_LANE:-$([ "$(uname)" = Darwin ] && echo apple || echo cuda)}
+        if [ "$lane" = cuda ]; then
+            if ! command -v cc >/dev/null || ! printf '%s\n' '#include <curl/curl.h>' 'int main(void){return 0;}' |
+                cc -x c - -o /dev/null 2>/dev/null; then
+                printf '%s\n' 'The CUDA lane needs a C compiler and the libcurl headers (it compiles kernels at run time).' \
+                    'Install them first: apt-get install -y gcc libc6-dev libcurl4-openssl-dev' >&2
+                exit 1
+            fi
+        fi
         command -v uv >/dev/null || {
             printf '%s\n' 'Install uv first: https://docs.astral.sh/uv/getting-started/installation/' >&2
             exit 1

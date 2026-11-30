@@ -123,12 +123,29 @@ def columns(plane, stride):
     return top * (1 - fy) + low * fy
 
 
+URL_WAITS = (5, 15, 45, 120)
+
+
+def read_url(url, timeout=60, waits=URL_WAITS):
+    """The bytes at URL, tried again after each wait in WAITS when the network fails; the last failure is raised."""
+    for wait in (*waits, None):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as f:
+                return f.read()
+        except OSError as error:
+            if wait is None:
+                raise
+            print(f"{url}: {error}; trying again in {wait} s", flush=True)
+            time.sleep(wait)
+    return None
+
+
 def scan_store(sample, volume_id, out, level=0):
     """The partial store of one level of a scan, and the base URL of its bricks."""
     row = next(v for v in volumes(load()) if v["sample"] == sample and v["volume"] == volume_id)
     root, path = row["roots"]["ome-zarr"], row["products"]["ome-zarr"]
     base = f"{root}/{path.strip('/')}/{level}"
-    array = json.load(urllib.request.urlopen(f"{base}/.zarray", timeout=60))
+    array = json.loads(read_url(f"{base}/.zarray"))
     return BrickStore(out, tuple(array["shape"]), tuple(array["chunks"]), source=f"{path}/{level}"), base
 
 

@@ -92,6 +92,30 @@ Two lanes run the same stages: `apple` on a Mac (Metal and the Neural Engine) an
 | Find space to free | `./run.sh runner.disk` (it lists, never deletes) |
 | Score pieces against the bench's truth | `./run.sh calibration.bench.score CONTROL PATH/TO/pieces/UNIT` |
 
+## Find and claim ink spots with the pipeline
+
+The pipeline is agent-callable: one command, a heartbeat, and JSON per spot (`spot.json`, `SUBMISSION.md`), so an agent
+can run it and read its results without opening an image. Related: VC3D's agent bridge, with ChaseHendrick's measurement overlays
+(ScrollPrize/villa#2690).
+
+```sh
+./run.sh pipeline SCROLL --scan SCAN --surfaces hx|brak|TIFXYZ --out DIR --scratch DIR --max-cm2 N [--reader NAME|all] [--spots ID,...]
+```
+
+- It runs control, surfaces, screen, rank, spots, claim and gallery; `pipeline/README.md` says what each does. Each stage
+  resumes from its `DONE`, so rerunning the same command after a stop continues it.
+- Read `DIR/control/CONTROL` first. Its first line is `PASS` or `FAIL: why`; on FAIL nothing else ran. `DIR/HEARTBEAT` is
+  rewritten every 60 s, and `DIR/pipeline.log` ends with `PIPELINE_END ok` or `PIPELINE_END fail: why`.
+- The machine-readable results:
+  - `DIR/gallery.json` is every claim, `public: false`;
+  - `DIR/spots/ID/spot.json` is one spot: its HerculeX catalogue row (scan coordinates), its screen window, each
+    reader's claim in both orientations with the face each shows, the controls, crack ratios and every input's sha256;
+  - `DIR/cost.json` is the run's hours, rate and dollars.
+- Never pick an orientation for the person: both are drawn and labelled. Never show or publish a claim image before a
+  person has looked at it with its controls sheet.
+- `--spots` takes spots a person circled in the viewer (their catalogue IDs) or spot folders made elsewhere, through the
+  same claim step.
+
 ## Act on the person's labels
 
 The viewer saves each label as one JSON line in `data/library/marks/ROUTE/SCROLL/SCAN/marks.jsonl`: `kind` is `ink`,
@@ -116,6 +140,7 @@ The viewer saves each label as one JSON line in `data/library/marks/ROUTE/SCROLL
 | Units rerun that you didn't change | Their recorded digest isn't the current one or in the same-output list. | Find the edit that changed the digest; prove same output before listing it. |
 | `this machine runs the apple lane` | `HERCULEX_LANE` names the other lane. | Unset it. |
 | `the CUDA lane reads ink on an NVIDIA GPU, and PyTorch sees none` or `needs libcuda.so.1` | No usable NVIDIA driver or GPU. | Check `nvidia-smi`. |
+| `needs a C compiler and the libcurl headers` at setup, or `FileNotFoundError: 'cc'` / `curl/curl.h: No such file` in a run | The CUDA lane compiles at run time (Triton; `scans/chunks/fetch_urls.c`); a bare CUDA image has neither. | `apt-get install -y gcc libc6-dev libcurl4-openssl-dev`, then setup again. |
 | `HERCULEX_INK_MODEL=NAME: the ink models are ...` or `no checkpoint at` | The model isn't listed, or its weights are missing. | `./run.sh ink.model.models`, then `./run.sh setup` or `add`. |
 | `HerculeX data folder is unavailable` | The data drive isn't mounted. | Mount it or set `HERCULEX_DATA`. |
 | `pieces still need ink` when publishing | The read isn't finished. | Run the `ink` stage. |
