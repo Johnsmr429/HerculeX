@@ -26,7 +26,7 @@ HERCULEX_LANE=apple ./run.sh setup   # Mac
 ./run.sh pipeline PHerc0846A --scan 20250728152254 --surfaces brak --out out --scratch scratch --max-cm2 5
 ```
 
-Run one of the two setup lines; the pipeline command itself needs no lane. On an M5 Pro this took about 3 minutes
+Run one of the two setup lines; the pipeline command itself needs no lane. On an M5 Pro this took about 7 minutes
 (4.25 cm² screened, 5 spots drawn). `--max-cm2` takes whole pieces up to the cap, so a run can screen a little under it.
 
 Built on HerculeX (Adam Betka), Reader v3 and ScribblePU (domenicor046, KLAVIS on Discord), Argus V3
