@@ -102,13 +102,6 @@ These level-mode scrolls were unwrapped by HerculeX 1.0 and read end to end, one
 
 On scrolls without published meshes, nothing yet measures whether each piece lies on the right wrap, and a large mosaic can join two wraps across a unit seam.
 
-## Unwrapped scrolls
-
-Each picture shows one scroll's whole sheet as HerculeX unrolled it, seen from the written face and cut into rows to fit the page. The ink is shown in purple. Scan data: Vesuvius Challenge.
-
-<p><img src="docs/images/scrolls/PHerc0191.jpg" width="100%" alt="PHerc0191 unwrapped"><br><sub>PHerc0191: 11,775 cm² laid out</sub></p>
-<p><img src="docs/images/scrolls/PHerc0125.jpg" width="100%" alt="PHerc0125 unwrapped"><br><sub>PHerc0125: 9,801 cm² laid out</sub></p>
-
 ## Get started
 
 Trace selects the hardware lane at build time. Both lanes use the same graph, surface and viewer formats.
