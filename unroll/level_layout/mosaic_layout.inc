@@ -103,7 +103,8 @@ static int summarize_piece(PlacedPiece *p, HxLayoutPiece *place, const Field *ax
     int dtype;
     double *mesh = read_raw_mesh(p->folder, &width, &height, &dtype);
     json_object *meta = read_record(p->folder, "meta.json");
-    p->um = json_object_get_double(json_object_object_get(meta, "voxel_um")) / 1000.;
+    double voxel_um = json_object_get_double(json_object_object_get(meta, "voxel_um"));
+    p->um = voxel_um / 1000.;
     p->stride = json_object_get_int(json_object_object_get(meta, "stride"));
     json_object_put(meta);
     if (!mesh || !isfinite(p->um) || p->um <= 0 || p->stride <= 0 || height > INT_MAX - 4 ||
@@ -170,7 +171,33 @@ static int summarize_piece(PlacedPiece *p, HxLayoutPiece *place, const Field *ax
     free(values);
     double cx = layout_axis_at(axis->axis, axis->axis_count, middle, 0);
     double cy = layout_axis_at(axis->axis, axis->axis_count, middle, 1);
-    p->outward = hx_layout_outward(mesh, height, width, cx, cy);
+    int read_rows = 0, read_columns = 0;
+    float *read =
+        hx_layout_readable_surface(p->folder, p->stride, voxel_um, &read_rows, &read_columns);
+    if (read) {
+        size_t plane = (size_t)read_rows * read_columns, inside = 0;
+        double *heights = layout_array(plane, sizeof(*heights));
+        for (int r = 2; r + 2 < read_rows; r++) {
+            for (int c = 2; c + 2 < read_columns; c++) {
+                size_t i = (size_t)r * read_columns + c;
+                if (read[i] > 0) {
+                    heights[inside++] = read[2 * plane + i];
+                }
+            }
+        }
+        if (inside) {
+            float level = (float)layout_median(heights, inside);
+            cx = layout_axis_at(axis->axis, axis->axis_count, level, 0);
+            cy = layout_axis_at(axis->axis, axis->axis_count, level, 1);
+        }
+        free(heights);
+        p->outward = hx_layout_facing_away(read, read_rows, read_columns, cx, cy);
+    } else {
+        fprintf(stderr, "HerculeX: no readable surface for %s; falling back to hx_layout_outward\n",
+            p->folder);
+        p->outward = hx_layout_outward(mesh, height, width, cx, cy);
+    }
+    free(read);
     int rows = (int)(height * p->side) + 1, cols = (int)(width * p->side) + 1;
     p->mask = layout_array((size_t)rows * cols, 1);
     double reciprocal = 1. / p->side;
