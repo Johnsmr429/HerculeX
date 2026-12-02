@@ -147,6 +147,22 @@ def store_for(scroll, scan, folder, surface):
     return BrickStore(folder), len(indices)
 
 
+def no_ct(store):
+    """True when no brick of the store holds data: the surface's shell touches no brick, or only bricks the scan never
+    wrote (a 0-byte store, which numpy can't map; PHerc1667 12-01)."""
+    return store.path.stat().st_size == 0
+
+
+def skip(out, name, cm2, why):
+    """Record a piece the screen can't read in OUT/skipped.json (no piece row is written, so rank never sees it)."""
+    f = out / "skipped.json"
+    rows = json.loads(f.read_text()) if f.exists() else []
+    if name not in {r["piece"] for r in rows}:
+        rows.append({"piece": name, "cm2": cm2, "why": why})
+        f.write_text(json.dumps(rows, indent=1))
+    print(f"screen: skipped {name} ({cm2} cm2): {why}", flush=True)
+
+
 def arm_names(extra=()):
     """Addendum 10d's 8 arms: each z-mean member and the z-mean, in both in-plane orientations; EXTRA readers (addendum
     10f: studio) add their own two arms after them."""
@@ -237,6 +253,13 @@ def extra_arms(run_folder, names, scratch=None, stop=None):
         surface = readable("original", surfaces / block / piece_name, axis)
         folder = scratch / "ct" / name
         store, _ = store_for(scroll, scan, folder, surface)
+        if no_ct(store):
+            shutil.rmtree(folder, ignore_errors=True)
+            skip(out, name, cm2, "no CT in the surface's shell")
+            for n in todo:
+                (out / "arms" / n).mkdir(parents=True, exist_ok=True)
+                (out / "arms" / n / f"{name}.done").write_text("")
+            continue
         margined, outward, meta = surface
         stack = sampler.flatten(margined, meta["stride"], outward, store, layers=LAYERS).cube
         shutil.rmtree(folder, ignore_errors=True)
@@ -313,6 +336,11 @@ def run(run_folder, reader_name=readers.DEFAULT, max_cm2=0, scratch=None, pieces
         folder = scratch / "ct" / name
         store, n = store_for(scroll, scan, folder, surface)
         bricks += n
+        if no_ct(store):
+            shutil.rmtree(folder, ignore_errors=True)
+            skip(out, name, cm2, "no CT in the surface's shell")
+            timing["skipped"] = timing.get("skipped", 0) + 1
+            continue
         t1 = time.time()
         margined, outward, meta = surface
         stack = sampler.flatten(margined, meta["stride"], outward, store, layers=LAYERS).cube
