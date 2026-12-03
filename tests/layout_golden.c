@@ -5,6 +5,7 @@ static void unit_normals(const double *xyz, size_t rows, size_t cols, float *out
     size_t n = rows * cols;
     for (size_t i = 0; i < 3 * n; i++) {
         out[i] = (float)xyz[i];
+        out[6 * n + i] = (float)xyz[i];
     }
     for (size_t y = 0; y < rows; y++) {
         for (size_t x = 0; x < cols; x++) {
@@ -119,7 +120,7 @@ int main(void) {
             require(col_right > 0 && row_up < 0,
                 "a piece seen from the middle is never mirrored and curl only sets its top");
         }
-        float *read = malloc(6 * cells * sizeof(*read));
+        float *read = malloc(9 * cells * sizeof(*read));
         require(read != NULL, "out of memory");
         unit_normals(xyz, rows, cols, read);
         require(hx_layout_facing_away(read, rows, cols, 5000., 5000.) == outward,
@@ -130,7 +131,7 @@ int main(void) {
     enum { FAR = 56, CORE = 70, FOLD = 178, LONG = FAR + FOLD + CORE, HIGH = 40 };
     size_t plane = (size_t)HIGH * LONG;
     double *sheet = malloc(3 * plane * sizeof(*sheet));
-    float *read = malloc(6 * plane * sizeof(*read));
+    float *read = malloc(9 * plane * sizeof(*read));
     require(sheet && read, "out of memory");
     for (size_t r = 0; r < HIGH; r++) {
         for (size_t c = 0; c < LONG; c++) {
